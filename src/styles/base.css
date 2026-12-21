@@ -25,7 +25,7 @@ body {
   background: var(--color-bg);
 }
 
-/* ---------- 顶部导航 ---------- */
+/* ---------- 顶栏 ---------- */
 
 .app-header {
   display: flex;
@@ -41,29 +41,6 @@ body {
   font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.app-nav {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.app-nav a {
-  padding: 6px 12px;
-  border-radius: var(--radius);
-  color: var(--color-text);
-  text-decoration: none;
-}
-
-.app-nav a:hover {
-  background: var(--color-bg);
-}
-
-.app-nav a.router-link-active {
-  color: var(--color-primary);
-  background: #eff6ff;
-  font-weight: 600;
 }
 
 .app-main {

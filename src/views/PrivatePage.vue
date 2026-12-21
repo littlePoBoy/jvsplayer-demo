@@ -14,16 +14,6 @@ import RecordTimeline from '../components/RecordTimeline.vue'
 // 接口/事件严格按 websdk/demo的使用说明.md 书写，勿凭记忆改签名。
 const BASE_URL = import.meta.env.BASE_URL
 const POLL_INTERVAL_MS = 500
-const META_POLL_INTERVAL_MS = 1000
-
-// DECODE_TYPE（wasm_decoder.bundle.js 常量核对）：0=默认(自动)、1=wasm、2=webcodec、3=video标签
-const DECODE_TYPE_OPTIONS = [
-  { value: 0, label: '默认（自动）' },
-  { value: 3, label: 'video标签（MSE）' },
-  { value: 2, label: 'webcodec（硬解）' },
-  { value: 1, label: 'wasm（软解）' },
-]
-const FORCED_DECODE_NAMES = { 1: '指定: WASM（软解）', 2: '指定: WebCodec（硬解）', 3: '指定: video标签（MSE）' }
 
 // 直播/回放选择：决定悬浮条形态（回放走暂停/倍速/跳播/录像/下载），SDK 仍按 URL 自动区分直播/回放
 const MODE_OPTIONS = [
@@ -55,7 +45,6 @@ const vodUrl = ref('')
 const vodProtocol = ref('wss')
 const playUrlCopied = ref(false)
 const streamMode = ref('live')
-const decodeType = ref(0)
 const volume = ref(1)
 const isMuted = ref(false)
 const codecReady = ref(false)
@@ -70,66 +59,16 @@ const curTs = ref(null)
 const playSpeed = ref(1)
 const downloadUrl = ref('')
 const downloadDialogVisible = ref(false)
-const metaInfo = ref(null)
 const capRows = ref([])
 
 let webplayer = null
-let playerOptions = null // 构造 options；Play() 时从其读取 decodeType
 let progressTimer = null
-let metaTimer = null
 let leftPage = false // onMounted 的 await 回来时页面可能已卸载
 
 function normalizeSeconds(value) {
   // 兼容毫秒/秒两种时间戳
   return value > 1e12 ? value / 1000 : value
 }
-
-function handleProgressMsg(msg) {
-  if (typeof msg === 'number') {
-    const seconds = normalizeSeconds(msg)
-    if (seconds > 1e9) {
-      curTs.value = seconds
-    }
-    return
-  }
-  if (msg && typeof msg === 'object') {
-    for (const key of ['timestamp', 'curTime', 'currentTime', 'pts', 'time', 'cur']) {
-      const value = msg[key]
-      if (typeof value === 'number') {
-        curTs.value = normalizeSeconds(value)
-        return
-      }
-    }
-  }
-}
-
-// 流信息（与各播放页统一口径）。websdk 公开 API 未暴露流元数据（demo的使用说明.md 2.x/3.x
-// 无相关接口），取自内部 m_mediaMetadata（stream_client.bundle.js 解析后经 HandleMetaDataUpdate 存放）：
-// { v: { codecType, width, height, frameRate }, a: { codecType, sampleRate } }。
-// codecType 枚举经 bundle 核对：视频 1=H264 2=H265；音频 1=G711A 2=G711U 4=AAC。
-const VIDEO_CODEC_NAMES = { 1: 'H264', 2: 'H265' }
-const AUDIO_CODEC_NAMES = { 1: 'G711A', 2: 'G711U', 4: 'AAC' }
-
-// websdk 解码器自动链（wasm_decoder.bundle.js）：MSE(video标签) → WebCodec → WASM 软解；
-// decodeType 默认(0)走自动链，实际解码器按右侧能力探测同序推断；指定后展示所选模式。
-const decodeMode = computed(() => {
-  if (decodeType.value !== 0) {
-    return FORCED_DECODE_NAMES[decodeType.value]
-  }
-  const codecName = metaInfo.value ? VIDEO_CODEC_NAMES[metaInfo.value.v?.codecType] : null
-  if (!codecName) {
-    return '自动'
-  }
-  const cap = (label) => capRows.value.some((row) => row.label === label && row.value === '支持')
-  const codecTag = codecName === 'H265' ? 'H.265' : 'H.264'
-  if (cap(`MSE ${codecTag}`)) {
-    return '自动: MSE（video标签）'
-  }
-  if (cap(`WebCodecs ${codecTag}`)) {
-    return '自动: WebCodec（硬解）'
-  }
-  return '自动: WASM（软解）'
-})
 
 const isVod = computed(() => streamMode.value === 'vod')
 const currentUrl = computed({
@@ -144,30 +83,13 @@ const currentUrl = computed({
 })
 const canPlay = computed(() => !!currentUrl.value.trim())
 
-const videoRows = computed(() => {
-  const v = metaInfo.value?.v
-  const a = metaInfo.value?.a
-  return [
-    { label: '视频编码', value: v ? (VIDEO_CODEC_NAMES[v.codecType] ?? null) : null },
-    { label: '分辨率', value: v?.width ? `${v.width} × ${v.height}` : null },
-    { label: '帧率', value: v?.frameRate ? `${Math.round(v.frameRate * 100) / 100} fps` : null },
-    { label: '解码模式', value: decodeMode.value },
-    { label: '音频编码', value: metaInfo.value ? (a?.isValid ? (AUDIO_CODEC_NAMES[a.codecType] ?? null) : '无音频') : null },
-    { label: '音频采样率', value: a?.sampleRate ? `${a.sampleRate} Hz` : null },
-  ]
-})
+// ---------- 进度轮询（GetCurTimestamp 驱动时间轴） ----------
 
-// ---------- 进度轮询（GetCurTimestamp 驱动自研进度条） ----------
-
+// GetCurTimestamp 是回放接口（websdk使用说明.md 2.2.12），直播时调用会报错，只在回放模式下轮询
 function startProgressPolling() {
   stopProgressPolling()
   progressTimer = setInterval(() => {
     if (!webplayer) {
-      return
-    }
-    // GetCurTimestamp 仅回放 player 有实现（bundle 内 vod player 定义，直播 player 无此方法，
-    // 见 demo的使用说明.md 2.2.12 回放章节），直播模式跳过轮询，避免抛 GetCurTimestamp is not a function
-    if (typeof webplayer.m_player?.GetCurTimestamp !== 'function') {
       return
     }
     const ts = Number(webplayer.GetCurTimestamp())
@@ -181,23 +103,6 @@ function stopProgressPolling() {
   if (progressTimer) {
     clearInterval(progressTimer)
     progressTimer = null
-  }
-}
-
-// ---------- 流信息轮询（内部 m_mediaMetadata，见 videoRows 注释） ----------
-
-function startMetaPolling() {
-  stopMetaPolling()
-  metaTimer = setInterval(() => {
-    const meta = webplayer?.m_player?.m_mediaMetadata ?? null
-    metaInfo.value = meta ? { v: { ...meta.v }, a: { ...meta.a } } : null
-  }, META_POLL_INTERVAL_MS)
-}
-
-function stopMetaPolling() {
-  if (metaTimer) {
-    clearInterval(metaTimer)
-    metaTimer = null
   }
 }
 
@@ -216,8 +121,6 @@ function wireEvents(instance) {
     isPaused.value = false
     isTalking.value = false // 直播模式 Stop 会连带关闭对讲
     stopProgressPolling()
-    stopMetaPolling()
-    metaInfo.value = null
   })
   instance.on('live_failed', (msg) => {
     console.warn('live_failed:', msg)
@@ -239,9 +142,6 @@ function wireEvents(instance) {
   instance.on('vod_over', () => {
     isPaused.value = true
     stopProgressPolling()
-  })
-  instance.on('vod_progress', (msg) => {
-    handleProgressMsg(msg)
   })
   instance.on('talk_started', () => {
     isTalking.value = true
@@ -282,16 +182,14 @@ async function onPlay() {
   try {
     // 文档要求：每次播放前重设音量，避免页面残留值与默认值不一致（静音时按 0 生效）
     webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
-    // Play() 时从构造 options 读取 decodeType（m_options 即传入对象引用，bundle 核对），播放前同步下拉值
-    playerOptions.decodeType = decodeType.value
     await webplayer.Play({ url: target })
     hasPlayer.value = true
     isPaused.value = false
     playSpeed.value = 1
     curTs.value = null
-    metaInfo.value = null
-    startMetaPolling()
-    startProgressPolling()
+    if (isVod.value) {
+      startProgressPolling()
+    }
   } catch (err) {
     console.warn('播放失败：', err)
   }
@@ -406,8 +304,6 @@ function onStop() {
   }
   webplayer.Stop()
   stopProgressPolling()
-  stopMetaPolling()
-  metaInfo.value = null
   hasPlayer.value = false
   isPaused.value = false
   playSpeed.value = 1
@@ -562,19 +458,16 @@ onMounted(async () => {
   if (leftPage || !containerEl.value) {
     return
   }
-  playerOptions = {
+  webplayer = new window.JWebPlayer({
     container: containerEl.value,
     prefixPath: `${BASE_URL}websdk/`,
-    decodeType: decodeType.value,
-  }
-  webplayer = new window.JWebPlayer(playerOptions)
+  })
   wireEvents(webplayer)
 })
 
 onUnmounted(() => {
   leftPage = true
   stopProgressPolling()
-  stopMetaPolling()
   if (!webplayer) {
     return
   }
@@ -633,12 +526,6 @@ onUnmounted(() => {
         <button class="btn" type="button" :disabled="!canPlay" @click="copyPlayUrl">
           {{ playUrlCopied ? '已复制' : '复制' }}
         </button>
-        <label class="checkbox-label">
-          解码模式
-          <select v-model="decodeType" class="select">
-            <option v-for="opt in DECODE_TYPE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </label>
         <button class="btn btn-primary" type="button" :disabled="!codecReady || !canPlay" @click="onPlay">播放</button>
         <button class="btn" type="button" :disabled="!hasPlayer" @click="onStop">停止</button>
       </div>
@@ -763,7 +650,6 @@ onUnmounted(() => {
     </template>
 
     <template #info>
-      <InfoPanel title="视频信息" :rows="videoRows" />
       <InfoPanel title="浏览器 / 解码能力" :rows="capRows" />
     </template>
   </PlayerShell>

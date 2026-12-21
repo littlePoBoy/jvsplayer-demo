@@ -1,20 +1,63 @@
 # JVS Web 播放参考 Demo
 
-面向开发者的 Web 播放参考（Vite + Vue 3）。一协议一页，按自己要接的协议抄对应页面即可。
+面向开发者的 Web 播放参考（Vite + Vue 3），演示如何对接 websdk（私协）：直播、回放、对讲、下载。
 
-## 五个播放页
+## 私协页能做什么
 
-| 页面 | 优点 | 缺点 | 支持的功能 |
-|------|------|------|------------|
-| 私协 `#/private`（websdk，取流 `wss`） | 出图快、延时低；支持H.264/H.265；支持硬解；加密传输；实况、回放、对讲、下载都支持 | 跨端面窄于 HLS；兼容 Chrome 85+、Firefox 82+（取决于浏览器是否支持webAssembly） | 直播、录像列表与回放、时间轴跳播、倍速、暂停、对讲、截图、本地录像、下载、音量调整、全屏|
-| FLV 主路径 `#/flv`（mpegts.js，取流 `https_flv`） | HTTP-FLV 首次取流约 2–4 秒，延时低于 HLS，高于私协；支持小程序播放| H.265 依赖浏览器硬解| 直播：暂停、音量调整、静音、全屏；回放 |
-| HLS 主路径 `#/hls`（hls.js，取流 `hls`） | 跨平台最好，覆盖移动端、桌面、H5、Web；Safari 可原生播放| 首次取流约 4–10 秒，延时大于 FLV 和 WSS；H.265 依赖硬解，失败时换浏览器、切 H.264 | 直播播放、暂停、音量、静音、全屏|
-| FLV 对照 `#/flv-alt`（h265web.js，取流 `https_flv`） |支持H.265硬解，软解；成熟稳定、能力完整|包体大、CPU 和发热更高；需遵守h265web.js开源协议| 直播暂停、倍速、音量调整、全屏 |
-| HLS 对照 `#/hls-alt`（h265web.js，取流 `hls`） |硬解失败可软解，弱环境更容易播 H.265；成熟稳定、能力完整| 包体大、CPU 和发热更高；分片延时仍按 HLS 的约 4–10 秒计。软解占用 CPU，不缩短 HLS 分片延时；需遵守 h265web.js开源协议 | 直播播放、暂停、音量、全屏|
+| 项目 | 说明 |
+|------|------|
+| 地址 | `#/private`（唯一对外展示的页面） |
+| 取流协议 | 直播：`wss` / `https_flv` / `hls`；回放：`wss` / `https_flv` |
+| 功能 | 直播、录像列表与回放、时间轴跳播、倍速、暂停、对讲、截图、本地录像、下载、音量、全屏 |
+| 优点 | 出图快、延时低；支持 H.264/H.265、硬解；加密传输 |
+| 兼容 | Chrome 85+、Firefox 82.0.3+（依赖浏览器 WebAssembly 支持）；音频 G.711 / AAC |
 
-私协的直播、对讲、回放只用 websdk，不与 mpegts.js / hls.js / h265web.js 共用播放实例。
+## 最小接入
 
-方案 A / B 的许可和 H.265 策略详见 `#/about`页。
+```html
+<div id="player" style="width: 640px; height: 360px"></div>
+<script src="/websdk/JWebPlayer.bundle.js"></script>
+<script>
+  const webplayer = new JWebPlayer({
+    container: document.getElementById('player'), // 必须是 div
+    prefixPath: '/websdk/', // SDK 文件所在目录
+  })
+  webplayer.on('codec_loaded', async () => {
+    webplayer.SetVolume(1)
+    await webplayer.Play({ url: 'wss://...' }) // 按 URL 自动区分直播 / 回放
+  })
+  // 停止：webplayer.Stop()
+</script>
+```
+
+完整接口与事件见 [`websdk使用说明.md`](websdk使用说明.md)，页面实现见 [`src/views/PrivatePage.vue`](src/views/PrivatePage.vue)。
+
+## 接入要点
+
+- SDK 文件（`public/websdk/` 下全部文件）要整体部署，并通过 `prefixPath` 指向所在目录。
+- 一个实例同时负责直播、回放、对讲、下载，不要多建。
+- `codec_loaded` 事件触发前，直播、回放、对讲都不可用。
+- 每次播放或对讲前重设 `SetVolume`（默认 1.0）和 `SetMicVolume`（默认 0.8），避免页面残留值和 SDK 默认值不一致。
+- 直播模式调用 `Stop()` 会连带关闭对讲；回放模式调用 `Stop()` 不会停止下载，需要另外调 `StopDownload()`。
+- 开放平台返回的播放地址 180 秒内有效，过期需重新获取。
+- 对讲地址、下载地址在本 Demo 中需手动填写（下载地址默认带入当前回放地址）。
+- 录像列表时间按浏览器本地时区解析，默认设备与浏览器在同一时区。
+
+## 代码导读
+
+| 文件 | 作用 |
+|------|------|
+| `src/views/PrivatePage.vue` | 私协页：websdk 初始化、事件订阅、直播 / 回放 / 对讲 / 下载 / 截图 / 录像 |
+| `src/components/StreamSourceBar.vue` | 直播取址：调开放平台取实时播放地址 |
+| `src/components/RecordSourceBar.vue` | 回放取址：查录像列表、按录像起止时间取回放地址 |
+| `src/components/RecordTimeline.vue` | 回放时间轴（封装 `src/utils/JtimeLine.js`），拖动跳播 |
+| `src/utils/credentials.js` | AccessToken / 设备 SN / 通道 ID，存在浏览器 `localStorage` |
+
+用到的开放平台接口（POST，`X-Token` 鉴权）：
+
+- [`get_realtime_url_standard`](https://open.cloudsee.com/doc/docs/openAPI/media/get_realtime_url_standard)：直播地址。高清 = 主码流（`streamId` 0），标清 = 次码流（`streamId` 1）
+- [`get_record_list`](https://open.cloudsee.com/doc/docs/openAPI/media/record/get_record_list)：录像列表（本 Demo 只取第一页，最多 500 条）
+- [`get_playback_standard_url_bytime`](https://open.cloudsee.com/doc/docs/openAPI/media/record/get_playback_standard_url_bytime)：回放地址
 
 ## 本地运行
 
@@ -45,14 +88,14 @@ location /webplayer/ {
 }
 ```
 
-## websdk
+## 其他参考页（未上线）
 
-闭源 SDK 在 `public/websdk/`，私协页通过 `prefixPath` 加载。接口说明见 `websdk使用说明.md`。容器必须是 `div`。一个 `WebPlayer` 实例同时负责直播、回放、对讲、下载。`codec_loaded` 之前不能播。
+FLV（mpegts.js）、HLS（hls.js）、h265web.js 对照页和说明页的源码仍在 `src/views/` 供参考，但没有挂到路由上，需要的话自己在 `src/router/index.js` 里注册。
 
 ## 许可
 
-- mpegts.js、hls.js：Apache-2.0
-- h265web.js：CYL_Free-1.0，原文在 `licenses/h265web.js/`。可嵌入业务，禁止把本项目单独当作播放器商品售卖
 - websdk：闭源，随本仓库提供参考集成，使用范围以平台授权为准
+- mpegts.js、hls.js（仅参考页使用）：Apache-2.0
+- h265web.js（仅参考页使用）：CYL_Free-1.0，原文在 `licenses/h265web.js/`。可嵌入业务，禁止把本项目单独当作播放器商品售卖
 
-本仓库页面源码未单独选择开源许可证。说明页有更完整的对比。
+本仓库页面源码未单独选择开源许可证。说明页源码 `src/views/AboutPage.vue` 有更完整的对比。

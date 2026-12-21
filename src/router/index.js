@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
-// 一协议一页：路由与方案「页面清单」一一对应，便于开发者只收藏/抄录需要的一页。
+// 当前只对外展示私协页；FLV / HLS / h265web.js 对照页与说明页源码保留在 src/views/ 供参考，未注册路由。
 const routes = [
   { path: '/', redirect: '/private' },
   {
@@ -9,36 +9,7 @@ const routes = [
     component: () => import('../views/PrivatePage.vue'),
     meta: { title: '私协（websdk）' },
   },
-  {
-    path: '/flv',
-    name: 'flv',
-    component: () => import('../views/FlvPage.vue'),
-    meta: { title: 'FLV 主路径（mpegts.js）' },
-  },
-  {
-    path: '/hls',
-    name: 'hls',
-    component: () => import('../views/HlsPage.vue'),
-    meta: { title: 'HLS 主路径（hls.js）' },
-  },
-  {
-    path: '/flv-alt',
-    name: 'flv-alt',
-    component: () => import('../views/FlvAltPage.vue'),
-    meta: { title: 'FLV 对照（h265web.js）' },
-  },
-  {
-    path: '/hls-alt',
-    name: 'hls-alt',
-    component: () => import('../views/HlsAltPage.vue'),
-    meta: { title: 'HLS 对照（h265web.js）' },
-  },
-  {
-    path: '/about',
-    name: 'about',
-    component: () => import('../views/AboutPage.vue'),
-    meta: { title: '说明' },
-  },
+  { path: '/:pathMatch(.*)*', redirect: '/private' },
 ]
 
 const router = createRouter({
