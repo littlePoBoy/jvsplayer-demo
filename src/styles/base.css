@@ -25,23 +25,7 @@ body {
   background: var(--color-bg);
 }
 
-/* ---------- 顶栏 ---------- */
-
-.app-header {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  padding: 0 20px;
-  height: 52px;
-  background: var(--color-panel);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.app-title {
-  font-size: 16px;
-  font-weight: 600;
-  white-space: nowrap;
-}
+/* ---------- 页面主体 ---------- */
 
 .app-main {
   padding: 16px 20px;
