@@ -7,7 +7,7 @@ const routes = [
     path: '/private',
     name: 'private',
     component: () => import('../views/PrivatePage.vue'),
-    meta: { title: '私协（websdk）' },
+    meta: { title: 'websdk' },
   },
   { path: '/:pathMatch(.*)*', redirect: '/private' },
 ]
