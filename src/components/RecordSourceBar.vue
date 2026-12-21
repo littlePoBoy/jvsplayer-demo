@@ -6,13 +6,16 @@ import { token, deviceSn, channelId } from '../utils/credentials.js'
 // Token / 设备SN / 通道ID（与 StreamSourceBar 共用）+ 查询日期 → 「获取录像文件列表」。
 // 文档：https://open.cloudsee.com/doc/docs/openAPI/media/record/get_record_list
 // 点击列表项时由页面调 getPlaybackUrl(record) 取播放地址：
-// https://open.cloudsee.com/doc/docs/openAPI/media/record/get_playback_wss_url_bytime
-// 取 wss 版本（返回 data.url，180 秒有效），与直播页同为 wss 地址；get_playback_url_bytime 只返回 jvmp:// 无法直接交给浏览器 SDK。
+// https://open.cloudsee.com/doc/docs/openAPI/media/record/get_playback_standard_url_bytime
+// 支持 wss / https_flv（返回 data.url，180 秒有效）。
+const props = defineProps({
+  protocolType: { type: String, default: 'wss' }, // wss | https_flv
+})
 const emit = defineEmits(['update:records', 'update:total'])
 
 const OPENAPI_BASE_URL = __OPENAPI_BASE_URL__.replace(/\/+$/, '')
 const RECORD_LIST_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/record/get_record_list`
-const PLAYBACK_URL_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_playback_wss_url_bytime`
+const PLAYBACK_URL_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_playback_standard_url_bytime`
 const PAGE_SIZE = 500 // 接口单页最大 500；Demo 不做翻页，超出时仅展示前 500 条
 
 function todayValue() {
@@ -77,7 +80,7 @@ async function fetchRecords() {
   }
 }
 
-// 返回 wss 播放地址，失败返回 ''（错误写入 fetchError 展示在顶栏）
+// 返回所选协议的回放地址，失败返回 ''（错误写入 fetchError 展示在顶栏）
 async function getPlaybackUrl(record) {
   fetchError.value = ''
   const cred = readCredentials()
@@ -90,6 +93,7 @@ async function getPlaybackUrl(record) {
       channelId: cred.channel,
       startTime: record.startTime,
       endTime: record.endTime,
+      protocolType: props.protocolType,
     })
     const url = data?.url ?? ''
     if (!url) {

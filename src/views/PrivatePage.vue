@@ -30,6 +30,9 @@ const MODE_OPTIONS = [
   { value: 'live', label: '直播' },
   { value: 'vod', label: '回放' },
 ]
+// 私协页可选拉流协议（websdk 除 wss 外也支持 flv / hls）
+const LIVE_PROTOCOL_OPTIONS = ['wss', 'https_flv', 'hls']
+const VOD_PROTOCOL_OPTIONS = ['wss', 'https_flv']
 // 回放倍速（SetSpeed 取值，demo的使用说明.md 2.2.9）
 const SPEED_OPTIONS = [
   { value: 1, label: '1' },
@@ -47,8 +50,9 @@ const recordBar = useTemplateRef('recordBar')
 const records = ref([]) // get_record_list 返回的录像文件
 const recordTotal = ref(0)
 const activeRecordKey = ref('')
-const hasSourceUrl = ref(false)
-const playUrl = ref('')
+const liveUrl = ref('')
+const vodUrl = ref('')
+const vodProtocol = ref('wss')
 const playUrlCopied = ref(false)
 const streamMode = ref('live')
 const decodeType = ref(0)
@@ -128,7 +132,17 @@ const decodeMode = computed(() => {
 })
 
 const isVod = computed(() => streamMode.value === 'vod')
-const canPlay = computed(() => (isVod.value ? !!playUrl.value.trim() : hasSourceUrl.value))
+const currentUrl = computed({
+  get: () => (isVod.value ? vodUrl.value : liveUrl.value),
+  set: (value) => {
+    if (isVod.value) {
+      vodUrl.value = value
+    } else {
+      liveUrl.value = value
+    }
+  },
+})
+const canPlay = computed(() => !!currentUrl.value.trim())
 
 const videoRows = computed(() => {
   const v = metaInfo.value?.v
@@ -261,7 +275,7 @@ async function onPlay() {
     return
   }
   // 直播地址来自 StreamSourceBar（获取或手动输入）；回放地址来自顶栏输入框（点击录像写入，也可手动输入）
-  const target = isVod.value ? playUrl.value.trim() : await sourceBar.value.ensureUrl()
+  const target = isVod.value ? vodUrl.value.trim() : await sourceBar.value.ensureUrl()
   if (!target || !isAllowedStreamUrl(target)) {
     return
   }
@@ -352,7 +366,7 @@ async function onPlayRecord(rec) {
     return
   }
   activeRecordKey.value = recordKey(rec)
-  playUrl.value = url
+  vodUrl.value = url
   playUrlCopied.value = false
   // 切换录像前先停掉当前播放（Stop 同步；media_play_stopped 早于 Play 返回，不会覆盖 onPlay 的状态）
   if (hasPlayer.value || isDownloading.value || isRecording.value) {
@@ -363,12 +377,14 @@ async function onPlayRecord(rec) {
 
 // 用户改地址后，高亮的录像不再对应当前地址
 function onPlayUrlInput() {
-  activeRecordKey.value = ''
+  if (isVod.value) {
+    activeRecordKey.value = ''
+  }
 }
 
 function copyPlayUrl() {
   navigator.clipboard
-    .writeText(playUrl.value.trim())
+    .writeText(currentUrl.value.trim())
     .then(() => {
       playUrlCopied.value = true
       setTimeout(() => (playUrlCopied.value = false), 1500)
@@ -401,6 +417,7 @@ function onStop() {
 // ---------- 回放控制（demo的使用说明.md 2.2：Pause/Resume/SetSpeed/SetStartTime/StartDownload） ----------
 
 function onModeChange() {
+  playUrlCopied.value = false
   // 直播/回放切换后当前播放上下文失效，先停止
   if (hasPlayer.value || isDownloading.value) {
     onStop()
@@ -443,7 +460,7 @@ function onToggleDownload() {
     return
   }
   if (!downloadUrl.value) {
-    downloadUrl.value = playUrl.value
+    downloadUrl.value = vodUrl.value
   }
   downloadDialogVisible.value = true
 }
@@ -577,47 +594,54 @@ onUnmounted(() => {
 <template>
   <PlayerShell :overlay-wide="isVod">
     <template #top>
-      <select v-model="streamMode" class="select" @change="onModeChange">
-        <option v-for="opt in MODE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-      </select>
-      <RecordSourceBar
-        v-show="isVod"
-        ref="recordBar"
-        v-model:records="records"
-        v-model:total="recordTotal"
-      />
-      <!-- display:contents：地址框与复制按钮直接参与顶栏 flex；v-show 隐藏时恢复为 none -->
-      <div v-show="isVod" class="vod-url">
-        <div class="source-url-group">
-          <input
-            v-model="playUrl"
-            class="input source-url"
-            type="text"
-            placeholder="点击录像获取地址，或手动输入"
-            :title="playUrl"
-            @input="onPlayUrlInput"
-            @keyup.enter="onPlay"
-          />
-        </div>
-        <button class="btn" type="button" :disabled="!playUrl.trim()" @click="copyPlayUrl">
+      <!-- 第 1 行：查询 / 取流条件 -->
+      <div class="top-row">
+        <select v-model="streamMode" class="select" @change="onModeChange">
+          <option v-for="opt in MODE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+        </select>
+        <RecordSourceBar
+          v-show="isVod"
+          ref="recordBar"
+          v-model:records="records"
+          v-model:total="recordTotal"
+          :protocol-type="vodProtocol"
+        />
+        <StreamSourceBar
+          v-show="!isVod"
+          ref="sourceBar"
+          v-model:url="liveUrl"
+          protocol-type="wss"
+          :protocol-options="LIVE_PROTOCOL_OPTIONS"
+          hide-url
+          @play="onPlay"
+        />
+      </div>
+      <!-- 第 2 行：协议（仅回放）+ 播放地址 + 播放控制 -->
+      <div class="top-row">
+        <select v-if="isVod" v-model="vodProtocol" class="select">
+          <option v-for="opt in VOD_PROTOCOL_OPTIONS" :key="opt" :value="opt">{{ opt }}</option>
+        </select>
+        <input
+          v-model="currentUrl"
+          class="input source-url"
+          type="text"
+          :placeholder="isVod ? '点击录像获取地址，或手动输入' : '点击“获取地址”或手动输入'"
+          :title="currentUrl"
+          @input="onPlayUrlInput"
+          @keyup.enter="onPlay"
+        />
+        <button class="btn" type="button" :disabled="!canPlay" @click="copyPlayUrl">
           {{ playUrlCopied ? '已复制' : '复制' }}
         </button>
+        <label class="checkbox-label">
+          解码模式
+          <select v-model="decodeType" class="select">
+            <option v-for="opt in DECODE_TYPE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </label>
+        <button class="btn btn-primary" type="button" :disabled="!codecReady || !canPlay" @click="onPlay">播放</button>
+        <button class="btn" type="button" :disabled="!hasPlayer" @click="onStop">停止</button>
       </div>
-      <StreamSourceBar
-        v-show="!isVod"
-        ref="sourceBar"
-        v-model:has-url="hasSourceUrl"
-        protocol-type="wss"
-        @play="onPlay"
-      />
-      <label class="checkbox-label">
-        解码模式
-        <select v-model="decodeType" class="select">
-          <option v-for="opt in DECODE_TYPE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-        </select>
-      </label>
-      <button class="btn btn-primary" type="button" :disabled="!codecReady || !canPlay" @click="onPlay">播放</button>
-      <button class="btn" type="button" :disabled="!hasPlayer" @click="onStop">停止</button>
     </template>
 
     <template #stage>
@@ -782,20 +806,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.vod-url {
-  display: contents;
-}
-
-.source-url-group {
+.top-row {
   display: flex;
   align-items: center;
-  flex: 1 1 420px;
-  min-width: 300px;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
 }
 
 .source-url {
-  flex: 1 1 180px;
-  min-width: 120px;
+  flex: 1 1 260px;
+  min-width: 180px;
 }
 
 .record-panel {

@@ -9,6 +9,8 @@ import { token, deviceSn, channelId } from '../utils/credentials.js'
 // 高清=主码流 streamId 0、标清=次码流 streamId 1；返回地址 180 秒有效，过期需重新「获取地址」。
 const props = defineProps({
   protocolType: { type: String, required: true }, // http_flv | https_flv | wss | hls | rtmp
+  protocolOptions: { type: Array, default: () => [] }, // 非空时在「获取地址」前渲染协议下拉框
+  hideUrl: { type: Boolean, default: false }, // true 时由父页面自行渲染地址框与复制按钮（如两行布局）
 })
 const emit = defineEmits(['play', 'update:hasUrl'])
 
@@ -16,11 +18,18 @@ const OPENAPI_BASE_URL = __OPENAPI_BASE_URL__.replace(/\/+$/, '')
 const ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_realtime_url_standard`
 
 const quality = ref(0) // 0=高清(主码流) 1=标清(次码流)
-const playUrl = ref('')
+const selectedProtocol = ref(props.protocolType)
+const playUrl = defineModel('url', { default: '' })
 const hasUrl = computed(() => !!playUrl.value.trim())
 const fetchError = ref('')
 const copied = ref(false)
 
+watch(
+  () => props.protocolType,
+  (value) => {
+    selectedProtocol.value = value
+  },
+)
 watch(hasUrl, (value) => emit('update:hasUrl', value), { immediate: true })
 
 async function fetchUrl() {
@@ -40,7 +49,7 @@ async function fetchUrl() {
         deviceSn: sn,
         channelId: channel,
         streamId: quality.value,
-        protocolType: props.protocolType,
+        protocolType: selectedProtocol.value,
       }),
     })
     const data = await res.json()
@@ -108,8 +117,11 @@ defineExpose({ ensureUrl })
       <button type="button" class="btn seg-btn" :class="{ 'seg-active': quality === 0 }" @click="quality = 0">高清</button>
       <button type="button" class="btn seg-btn" :class="{ 'seg-active': quality === 1 }" @click="quality = 1">标清</button>
     </div>
+    <select v-if="protocolOptions.length" v-model="selectedProtocol" class="select">
+      <option v-for="opt in protocolOptions" :key="opt" :value="opt">{{ opt }}</option>
+    </select>
     <button class="btn" type="button" @click="fetchUrl">获取地址</button>
-    <div class="source-url-group">
+    <div v-if="!hideUrl" class="source-url-group">
       <input
         v-model="playUrl"
         class="input source-url"
@@ -120,8 +132,8 @@ defineExpose({ ensureUrl })
         @keyup.enter="emitPlay"
       />
     </div>
-    <span v-if="fetchError" class="url-error fetch-error">{{ fetchError }}</span>
-    <button class="btn" type="button" :disabled="!hasUrl" @click="copyUrl">
+    <span v-if="fetchError" class="url-error fetch-error" :title="fetchError">{{ fetchError }}</span>
+    <button v-if="!hideUrl" class="btn" type="button" :disabled="!hasUrl" @click="copyUrl">
       {{ copied ? '已复制' : '复制' }}
     </button>
   </div>
