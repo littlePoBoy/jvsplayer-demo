@@ -9,9 +9,9 @@ import { probeCapabilities } from '../utils/capability.js'
 import { isAllowedStreamUrl } from '../utils/url.js'
 import RecordTimeline from '../components/RecordTimeline.vue'
 
-// 私协页：公司 websdk（JVMP 私协）直播 / 回放 / 截图 / 录像。
+// 私协页：公司 websdk 直播 / 回放 / 对讲 / 下载 / 截图 / 录像。
 // 厂商要求：单 WebPlayer 实例承担全部业务；与开源方案页面级隔离。
-// 接口/事件严格按 websdk/demo的使用说明.md 书写，勿凭记忆改签名。
+// 接口/事件严格按 websdk使用说明.md 书写，勿凭记忆改签名。
 const BASE_URL = import.meta.env.BASE_URL
 const POLL_INTERVAL_MS = 500
 
@@ -20,10 +20,10 @@ const MODE_OPTIONS = [
   { value: 'live', label: '直播' },
   { value: 'vod', label: '回放' },
 ]
-// 私协页可选拉流协议（websdk 除 wss 外也支持 flv / hls）
+// 私协页可选拉流协议（websdk 支持 JVMP 私协 wss、flv、hls，见 websdk使用说明.md 1.4）
 const LIVE_PROTOCOL_OPTIONS = ['wss', 'https_flv', 'hls']
 const VOD_PROTOCOL_OPTIONS = ['wss', 'https_flv']
-// 回放倍速（SetSpeed 取值，demo的使用说明.md 2.2.9）
+// 回放倍速（SetSpeed 取值，websdk使用说明.md 2.2.9）
 const SPEED_OPTIONS = [
   { value: 1, label: '1' },
   { value: 2, label: '2' },
@@ -55,8 +55,6 @@ const isRecording = ref(false)
 const isDownloading = ref(false)
 const curTs = ref(null)
 const playSpeed = ref(1)
-const downloadUrl = ref('')
-const downloadDialogVisible = ref(false)
 const capRows = ref([])
 
 let webplayer = null
@@ -104,7 +102,7 @@ function stopProgressPolling() {
   }
 }
 
-// ---------- 事件订阅（事件表见 demo的使用说明.md 第 3 节） ----------
+// ---------- 事件订阅（事件表见 websdk使用说明.md 第 3 节） ----------
 
 function wireEvents(instance) {
   instance.on('codec_loaded', () => {
@@ -200,6 +198,9 @@ const RECORD_TYPE_NAMES = { alarm: '报警', normal: '普通' }
 function recordKey(rec) {
   return `${rec.fileName}|${rec.startTime}`
 }
+
+// 当前播放的录像；手动输入回放地址时为空，此时无法按录像取下载地址
+const activeRecord = computed(() => records.value.find((rec) => recordKey(rec) === activeRecordKey.value) ?? null)
 
 // yyyyMMddHHmmss → HH:mm:ss
 function formatRecordClock(value) {
@@ -308,7 +309,7 @@ function onStop() {
   curTs.value = null
 }
 
-// ---------- 回放控制（demo的使用说明.md 2.2：Pause/Resume/SetSpeed/SetStartTime/StartDownload） ----------
+// ---------- 回放控制（websdk使用说明.md 2.2：Pause/Resume/SetSpeed/SetStartTime/StartDownload） ----------
 
 function onModeChange() {
   playUrlCopied.value = false
@@ -348,23 +349,16 @@ function onSpeedChange() {
   webplayer.SetSpeed(Number(playSpeed.value)).catch((err) => console.warn('SetSpeed:', err))
 }
 
-function onToggleDownload() {
+async function onToggleDownload() {
   if (isDownloading.value) {
     webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
     return
   }
-  if (!downloadUrl.value) {
-    downloadUrl.value = vodUrl.value
-  }
-  downloadDialogVisible.value = true
-}
-
-async function onDownloadConfirm() {
-  const target = downloadUrl.value.trim()
+  // 下载地址由 openAPI get_download_standard_url_bytime 按当前录像的起止时间取得，失败原因显示在顶栏
+  const target = await recordBar.value.getDownloadUrl(activeRecord.value)
   if (!webplayer || !isAllowedStreamUrl(target)) {
     return
   }
-  downloadDialogVisible.value = false
   try {
     await webplayer.StartDownload({ url: target })
     isDownloading.value = true
@@ -557,7 +551,7 @@ onUnmounted(() => {
           class="btn"
           type="button"
           :class="{ 'btn-danger': isDownloading }"
-          :disabled="!hasPlayer"
+          :disabled="!hasPlayer || !activeRecord"
           @click="onToggleDownload"
         >
           {{ isDownloading ? '停止下载' : '下载' }}
@@ -647,24 +641,6 @@ onUnmounted(() => {
       <InfoPanel title="浏览器 / 解码能力" :rows="capRows" />
     </template>
   </PlayerShell>
-
-  <!-- 下载地址弹窗（回放）：确定后 StartDownload -->
-  <div v-if="downloadDialogVisible" class="dialog-mask" @click.self="downloadDialogVisible = false">
-    <div class="dialog">
-      <div class="dialog-title">下载录像</div>
-      <input
-        v-model="downloadUrl"
-        class="input dialog-input"
-        type="text"
-        placeholder="下载地址（ws://…）"
-        @keyup.enter="onDownloadConfirm"
-      />
-      <div class="dialog-actions">
-        <button class="btn" type="button" @click="downloadDialogVisible = false">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="!downloadUrl.trim()" @click="onDownloadConfirm">确定</button>
-      </div>
-    </div>
-  </div>
 </template>
 
 <style scoped>
@@ -787,40 +763,5 @@ onUnmounted(() => {
 
 .record-type.is-alarm {
   background: var(--color-danger);
-}
-
-.dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(420px, calc(100vw - 32px));
-  padding: 16px;
-  border-radius: 8px;
-  background: var(--color-panel);
-}
-
-.dialog-title {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.dialog-input {
-  width: 100%;
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 </style>

@@ -8,6 +8,8 @@ import { token, deviceSn, channelId } from '../utils/credentials.js'
 // 点击列表项时由页面调 getPlaybackUrl(record) 取播放地址：
 // https://open.cloudsee.com/doc/docs/openAPI/media/record/get_playback_standard_url_bytime
 // 支持 wss / https_flv（返回 data.url，180 秒有效）。
+// 点击下载时由页面调 getDownloadUrl(record) 取下载地址（仅 wss，180 秒有效）：
+// https://open.cloudsee.com/doc/docs/openAPI/media/record/get_download_standard_url_bytime
 const props = defineProps({
   protocolType: { type: String, default: 'wss' }, // wss | https_flv
 })
@@ -16,6 +18,7 @@ const emit = defineEmits(['update:records', 'update:total'])
 const OPENAPI_BASE_URL = __OPENAPI_BASE_URL__.replace(/\/+$/, '')
 const RECORD_LIST_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/record/get_record_list`
 const PLAYBACK_URL_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_playback_standard_url_bytime`
+const DOWNLOAD_URL_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_download_standard_url_bytime`
 const PAGE_SIZE = 500 // 接口单页最大 500；Demo 不做翻页，超出时仅展示前 500 条
 
 function todayValue() {
@@ -80,33 +83,41 @@ async function fetchRecords() {
   }
 }
 
-// 返回所选协议的回放地址，失败返回 ''（错误写入 fetchError 展示在顶栏）
-async function getPlaybackUrl(record) {
+// 按录像起止时间取地址，失败返回 ''（错误写入 fetchError 展示在顶栏）
+async function getRecordUrl(endpoint, record, protocolType, label) {
   fetchError.value = ''
   const cred = readCredentials()
   if (!cred) {
     return ''
   }
   try {
-    const data = await postOpenApi(PLAYBACK_URL_ENDPOINT, cred.headers, {
+    const data = await postOpenApi(endpoint, cred.headers, {
       deviceSn: cred.sn,
       channelId: cred.channel,
       startTime: record.startTime,
       endTime: record.endTime,
-      protocolType: props.protocolType,
+      protocolType,
     })
     const url = data?.url ?? ''
     if (!url) {
-      fetchError.value = '获取回放地址失败：接口未返回播放地址'
+      fetchError.value = `获取${label}地址失败：接口未返回地址`
     }
     return url
   } catch (err) {
-    fetchError.value = `获取回放地址失败：${err.message}`
+    fetchError.value = `获取${label}地址失败：${err.message}`
     return ''
   }
 }
 
-defineExpose({ getPlaybackUrl })
+function getPlaybackUrl(record) {
+  return getRecordUrl(PLAYBACK_URL_ENDPOINT, record, props.protocolType, '回放')
+}
+
+function getDownloadUrl(record) {
+  return getRecordUrl(DOWNLOAD_URL_ENDPOINT, record, 'wss', '下载')
+}
+
+defineExpose({ getPlaybackUrl, getDownloadUrl })
 </script>
 
 <template>
