@@ -16,6 +16,8 @@ const emit = defineEmits(['play', 'update:hasUrl'])
 
 const OPENAPI_BASE_URL = __OPENAPI_BASE_URL__.replace(/\/+$/, '')
 const ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_realtime_url_standard`
+// 对讲取址：https://open.cloudsee.com/doc/docs/openAPI/media/get_voice_url_standard
+const VOICE_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_voice_url_standard`
 
 const quality = ref(0) // 0=高清(主码流) 1=标清(次码流)
 const selectedProtocol = ref(props.protocolType)
@@ -32,9 +34,9 @@ watch(
 )
 watch(hasUrl, (value) => emit('update:hasUrl', value), { immediate: true })
 
-async function fetchUrl() {
+// 请求 openAPI 取地址，成功返回 data.url，失败返回 ''（错误写入 fetchError 展示在顶栏）
+async function requestUrl(endpoint, body) {
   fetchError.value = ''
-  playUrl.value = ''
   const sn = deviceSn.value.trim()
   const channel = Number(channelId.value)
   if (!token.value.trim() || !sn || channelId.value.trim() === '' || !Number.isInteger(channel) || channel < 0) {
@@ -42,19 +44,13 @@ async function fetchUrl() {
     return ''
   }
   try {
-    const res = await fetch(ENDPOINT, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Token': token.value.trim() },
-      body: JSON.stringify({
-        deviceSn: sn,
-        channelId: channel,
-        streamId: quality.value,
-        protocolType: selectedProtocol.value,
-      }),
+      body: JSON.stringify({ deviceSn: sn, channelId: channel, ...body }),
     })
     const data = await res.json()
     if (data.code === 1000 && data.data?.url) {
-      playUrl.value = data.data.url
       return data.data.url
     }
     fetchError.value = `取址失败：${data.code} ${data.msg}`
@@ -62,6 +58,17 @@ async function fetchUrl() {
     fetchError.value = `取址失败：${err.message}`
   }
   return ''
+}
+
+async function fetchUrl() {
+  playUrl.value = ''
+  playUrl.value = await requestUrl(ENDPOINT, { streamId: quality.value, protocolType: selectedProtocol.value })
+  return playUrl.value
+}
+
+// 对讲地址：websdk 对讲走 wss
+function fetchTalkUrl() {
+  return requestUrl(VOICE_ENDPOINT, { protocolType: 'wss' })
 }
 
 // 播放取址：地址框有值直接用（可为手动输入或 180 秒内取到的地址），为空才兜底取一次
@@ -85,7 +92,7 @@ function copyUrl() {
     .catch((err) => console.warn('复制失败：', err))
 }
 
-defineExpose({ ensureUrl })
+defineExpose({ ensureUrl, fetchTalkUrl })
 </script>
 
 <template>

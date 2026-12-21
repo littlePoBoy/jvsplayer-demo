@@ -51,8 +51,6 @@ const codecReady = ref(false)
 const hasPlayer = ref(false)
 const isPaused = ref(false)
 const isTalking = ref(false)
-const talkUrl = ref('')
-const talkDialogVisible = ref(false)
 const isRecording = ref(false)
 const isDownloading = ref(false)
 const curTs = ref(null)
@@ -397,20 +395,16 @@ async function onToggleRecord() {
   }
 }
 
-function onTalkClick() {
+async function onTalkClick() {
   if (isTalking.value) {
     webplayer.StopTalk() // talk_stopped 事件里复位 isTalking
     return
   }
-  talkDialogVisible.value = true
-}
-
-async function onTalkConfirm() {
-  const target = talkUrl.value.trim()
+  // 对讲地址由 openAPI get_voice_url_standard 取得，失败原因显示在顶栏
+  const target = await sourceBar.value.fetchTalkUrl()
   if (!webplayer || !isAllowedStreamUrl(target)) {
     return
   }
-  talkDialogVisible.value = false
   try {
     // 文档要求：每次对讲前重设扬声器/麦克风音量，避免页面残留值与默认值不一致（麦克风默认 0.8）
     webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
@@ -653,24 +647,6 @@ onUnmounted(() => {
       <InfoPanel title="浏览器 / 解码能力" :rows="capRows" />
     </template>
   </PlayerShell>
-
-  <!-- 对讲地址弹窗：点击悬浮条「开始对讲」弹出，确定后 StartTalk -->
-  <div v-if="talkDialogVisible" class="dialog-mask" @click.self="talkDialogVisible = false">
-    <div class="dialog">
-      <div class="dialog-title">开始对讲</div>
-      <input
-        v-model="talkUrl"
-        class="input dialog-input"
-        type="text"
-        placeholder="对讲地址（ws://…）"
-        @keyup.enter="onTalkConfirm"
-      />
-      <div class="dialog-actions">
-        <button class="btn" type="button" @click="talkDialogVisible = false">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="!talkUrl.trim()" @click="onTalkConfirm">确定</button>
-      </div>
-    </div>
-  </div>
 
   <!-- 下载地址弹窗（回放）：确定后 StartDownload -->
   <div v-if="downloadDialogVisible" class="dialog-mask" @click.self="downloadDialogVisible = false">

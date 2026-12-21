@@ -40,7 +40,7 @@
 - 每次播放或对讲前重设 `SetVolume`（默认 1.0）和 `SetMicVolume`（默认 0.8），避免页面残留值和 SDK 默认值不一致。
 - 直播模式调用 `Stop()` 会连带关闭对讲；回放模式调用 `Stop()` 不会停止下载，需要另外调 `StopDownload()`。
 - 开放平台返回的播放地址 180 秒内有效，过期需重新获取。
-- 对讲地址、下载地址在本 Demo 中需手动填写（下载地址默认带入当前回放地址）。
+- 点击「开始对讲」时自动调开放平台取对讲地址；下载地址需手动填写（默认带入当前回放地址）。
 - 录像列表时间按浏览器本地时区解析，默认设备与浏览器在同一时区。
 
 ## 代码导读
@@ -48,7 +48,7 @@
 | 文件 | 作用 |
 |------|------|
 | `src/views/PrivatePage.vue` | 私协页：websdk 初始化、事件订阅、直播 / 回放 / 对讲 / 下载 / 截图 / 录像 |
-| `src/components/StreamSourceBar.vue` | 直播取址：调开放平台取实时播放地址 |
+| `src/components/StreamSourceBar.vue` | 直播取址、对讲取址：调开放平台取实时播放地址和对讲地址 |
 | `src/components/RecordSourceBar.vue` | 回放取址：查录像列表、按录像起止时间取回放地址 |
 | `src/components/RecordTimeline.vue` | 回放时间轴（封装 `src/utils/JtimeLine.js`），拖动跳播 |
 | `src/utils/credentials.js` | AccessToken / 设备 SN / 通道 ID，存在浏览器 `localStorage` |
@@ -56,6 +56,7 @@
 用到的开放平台接口（POST，`X-Token` 鉴权）：
 
 - [`get_realtime_url_standard`](https://open.cloudsee.com/doc/docs/openAPI/media/get_realtime_url_standard)：直播地址。高清 = 主码流（`streamId` 0），标清 = 次码流（`streamId` 1）
+- [`get_voice_url_standard`](https://open.cloudsee.com/doc/docs/openAPI/media/get_voice_url_standard)：对讲地址（`wss`）
 - [`get_record_list`](https://open.cloudsee.com/doc/docs/openAPI/media/record/get_record_list)：录像列表（本 Demo 只取第一页，最多 500 条）
 - [`get_playback_standard_url_bytime`](https://open.cloudsee.com/doc/docs/openAPI/media/record/get_playback_standard_url_bytime)：回放地址
 
