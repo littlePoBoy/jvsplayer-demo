@@ -30,11 +30,13 @@
 </script>
 ```
 
+> **注意：`public/` 下就是 SDK 文件，需要整体引入自己的项目。** `JWebPlayer.bundle.js`、`decoder.wasm` 等全部是 websdk 的 SDK 文件（闭源，不是本 Demo 的页面源码）；接入时把 `public/` 下的文件整体复制到自己的项目并随站点一起发布，只引 `JWebPlayer.bundle.js` 一个文件不够。
+
 完整接口与事件见 [`websdk使用说明.md`](websdk使用说明.md)，页面实现见 [`src/views/PrivatePage.vue`](src/views/PrivatePage.vue)。
 
 ## 接入要点
 
-- SDK 文件（`public/` 下的 `JWebPlayer.bundle.js`、`decoder.wasm` 等）要整体部署到站点根目录，并通过 `prefixPath` 指向该目录。
+- `public/` 下的 `JWebPlayer.bundle.js`、`decoder.wasm` 等是 websdk 的 SDK 文件，接入自己的项目时要整体复制过去（不要只拿 `JWebPlayer.bundle.js`），部署到站点根目录，并通过 `prefixPath` 指向该目录。
 - 一个实例同时负责直播、回放、对讲、下载，不要多建。
 - `codec_loaded` 事件触发前，直播、回放、对讲都不可用。
 - `SetVolume` 要在 `Play()` 之后设置：SDK 播放前没有播放器，且不缓存音量，音频渲染器建好后增益会回到 1.0（Demo 在播放开始后短时间重复设置几次）。`SetMicVolume(0.8)` 同理，要在 `talk_started` 之后调用。
@@ -64,11 +66,18 @@
 
 ## 本地运行
 
-需要 Node.js 20+。
+需要 Node.js 20.19+ 或 22.12+（Vite 8 的 engines 要求）。
 
 ```bash
 npm install
 npm run dev
+```
+
+构建并预览（`npm run preview` 端口默认 4173）：
+
+```bash
+npm run build
+npm run preview
 ```
 
 播放地址可以手填。顶栏「获取地址」会带 AccessToken、设备 SN、通道 ID 请求**本站同源**的 `/webplayer/...`，结果填回输入框。页面代码里没有开放平台域名。
@@ -78,7 +87,7 @@ npm run dev
 取直播地址、对讲地址、录像列表、回放地址、下载地址都要带 `X-Token`。本 Demo 能在页面上点「获取地址」，是因为请求先打到同源 `/webplayer`，再由服务端转到 openAPI：
 
 - `npm run dev`：Vite 把 `/webplayer` 转到 `OPENAPI_PROXY_TARGET`（未配置时是 `https://apitest.cloudsee.com:6443`），并去掉这个前缀。代理目标只在开发进程里使用，不会打进前端包。
-- `npm run build` 之后没有这条代理。静态文件单独打开时，「获取地址」请求会失败。若仍要用本 Demo 演示取址，需要自己把 `/webplayer` 反代到 openAPI 并去掉前缀。
+- `npm run build` 后 `npm run preview` 仍沿用这条代理（Vite 的 `preview.proxy` 默认继承 `server.proxy`）。把 `dist/` 部署到纯静态服务器 / nginx 后代理就没了，「获取地址」请求会失败；若仍要用本 Demo 演示取址，需要自己把 `/webplayer` 反代到 openAPI 并去掉前缀。
 
 换成自己的环境：
 

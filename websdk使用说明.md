@@ -68,7 +68,7 @@ this.webplayer = new WebPlayer(options); // 实例化，此实例可以同时完
 this.webplayer.Play(
 	{
 		url:"ws://*******************",           // 播放地址   必填     请参照demo使用，webplayer根据url判断是直播、回放
-        deviceName:"设备名称",                     // 设备名称   非必填
+    deviceName:"设备名称",                     // 设备名称   非必填
 	}                            
 )
 ```
@@ -181,8 +181,8 @@ this.jTimeLine.init({
 this.webplayer.Play(
 	{
 		url:"ws://*******************",           // 播放地址                         必填
-        deviceName: '设备名称',                   // 用在错误提示显示上                非必填 
-        prefixPath: '/',                          // sdk等文件相对根目录的位置 默认"/"  非必填 
+    deviceName: '设备名称',                   // 用在错误提示显示上                非必填 
+    prefixPath: '/',                          // sdk等文件相对根目录的位置 默认"/"  非必填 
 		maxDecodedFrameNumInBuffer: 15,           // 视频解码后最大缓存帧数             非必填   直播默认5帧，回放默认15，视频解码后缓存不宜过大
 		startTime: 0,                             // 回放相对于文件开始的偏移时间        非必填   播放mp4文件时使用
 	}  
