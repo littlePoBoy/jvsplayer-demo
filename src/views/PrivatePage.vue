@@ -641,7 +641,6 @@ onUnmounted(() => {
           v-model:url="liveUrl"
           protocol-type="wss"
           :protocol-options="LIVE_PROTOCOL_OPTIONS"
-          hide-url
           @play="onPlay"
         />
       </div>

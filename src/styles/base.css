@@ -229,20 +229,7 @@ body {
   border-color: var(--color-primary);
 }
 
-.url-input {
-  flex: 1 1 320px;
-  min-width: 240px;
-}
-
 .field-label {
-  color: var(--color-text-sub);
-  white-space: nowrap;
-}
-
-.checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   color: var(--color-text-sub);
   white-space: nowrap;
 }
