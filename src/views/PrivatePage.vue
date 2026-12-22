@@ -37,6 +37,7 @@ const SPEED_OPTIONS = [
 const containerEl = useTemplateRef('containerEl')
 const sourceBar = useTemplateRef('sourceBar')
 const recordBar = useTemplateRef('recordBar')
+const playerShell = useTemplateRef('playerShell')
 const records = ref([]) // get_record_list 返回的录像文件
 const recordTotal = ref(0)
 const activeRecordKey = ref('')
@@ -68,6 +69,10 @@ function normalizeSeconds(value) {
 }
 
 const isVod = computed(() => streamMode.value === 'vod')
+// SDK 按 URL 里有没有 .flv 分派 FLV 客户端，FLV 回放不支持倍速和跳播（SendSpeed/SendStartTime 是空实现，也不上报播放进度）。
+// 判定看当前回放地址而不是协议下拉框：改了协议没重新取址时，正在播的还是旧地址。
+const isFlvVod = computed(() => vodUrl.value.includes('.flv'))
+const vodSupportsSeek = computed(() => !isFlvVod.value)
 const currentUrl = computed({
   get: () => (isVod.value ? vodUrl.value : liveUrl.value),
   set: (value) => {
@@ -104,6 +109,35 @@ function setPlayError(prefix, detail) {
 
 function clearPlayError() {
   playError.value = ''
+}
+
+// ---------- 音量同步 ----------
+
+let volumeSyncTimer = null
+
+function clearVolumeSync() {
+  if (volumeSyncTimer) {
+    clearInterval(volumeSyncTimer)
+    volumeSyncTimer = null
+  }
+}
+
+function applyPlayerVolume() {
+  webplayer?.SetVolume(isMuted.value ? 0 : Number(volume.value))
+}
+
+// SDK 的 SetVolume 只在音频渲染器建好后生效，且不缓存数值（渲染器重建后增益回到 1.0）。
+// 播放开始后短时间内重复设置几次，等首帧音频触发的渲染器建好，把页面上的音量补上。
+function syncPlayerVolume() {
+  clearVolumeSync()
+  applyPlayerVolume()
+  let remaining = 6
+  volumeSyncTimer = setInterval(() => {
+    applyPlayerVolume()
+    if (--remaining <= 0) {
+      clearVolumeSync()
+    }
+  }, 500)
 }
 
 // ---------- 进度轮询（GetCurTimestamp 驱动时间轴） ----------
@@ -144,6 +178,8 @@ function wireEvents(instance) {
     hasPlayer.value = false
     isPaused.value = false
     isTalking.value = false // 直播模式 Stop 会连带关闭对讲
+    isRecording.value = false // 异常断开 / 回放结束时 SDK 内部 Stop 也会关掉录制器
+    clearVolumeSync()
     stopProgressPolling()
   })
   instance.on('live_failed', (msg) => {
@@ -164,6 +200,8 @@ function wireEvents(instance) {
     if (typeof msg === 'number') {
       playSpeed.value = msg
     }
+    // SDK 的 SetSpeed 会解除暂停并恢复播放，这里同步暂停态
+    isPaused.value = false
   })
   instance.on('vod_over', () => {
     isPaused.value = true
@@ -171,6 +209,8 @@ function wireEvents(instance) {
   })
   instance.on('talk_started', () => {
     isTalking.value = true
+    // 文档要求每次对讲前重设麦克风音量（默认 0.8）；采样器在 talk_started 时才建好，提前调用无效
+    instance.SetMicVolume(0.8)
   })
   instance.on('talk_failed', (msg) => {
     console.warn('talk_failed:', msg)
@@ -216,13 +256,13 @@ async function onPlay() {
   }
   clearPlayError()
   try {
-    // 文档要求：每次播放前重设音量，避免页面残留值与默认值不一致（静音时按 0 生效）
-    webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
     await webplayer.Play({ url: target })
     hasPlayer.value = true
     isPaused.value = false
     playSpeed.value = 1
     curTs.value = null
+    // SetVolume 必须在 Play 之后：播放前 SDK 还没有播放器，音频渲染器也要等首帧元数据才建好
+    syncPlayerVolume()
     if (isVod.value) {
       startProgressPolling()
     }
@@ -280,6 +320,9 @@ const timelineSections = computed(() =>
 // 时间轴拖动松手：目标时刻落在某段录像内才有效。
 // 播放地址按单个录像的起止取得，所以目标在当前录像内用 SetStartTime，在其他录像内则换取该录像的地址重新播放再跳转。
 async function onTimelineSeek(unixSeconds) {
+  if (!vodSupportsSeek.value) {
+    return
+  }
   const target = Math.floor(unixSeconds)
   const span = recordSpans.value.find((s) => target >= s.start && target <= s.end)
   if (!webplayer || !span) {
@@ -360,6 +403,7 @@ function onStop() {
   }
   webplayer.Stop()
   stopProgressPolling()
+  clearVolumeSync()
   hasPlayer.value = false
   isPaused.value = false
   playSpeed.value = 1
@@ -406,7 +450,11 @@ function onSpeedChange() {
   if (!webplayer) {
     return
   }
+  // SDK 的 SetSpeed 会解除暂停并恢复播放，暂停状态下改倍速时同步 UI
+  const wasPaused = isPaused.value
+  isPaused.value = false
   webplayer.SetSpeed(Number(playSpeed.value)).catch((err) => {
+    isPaused.value = wasPaused
     console.warn('SetSpeed:', err)
     setPlayError('倍速设置失败', err)
   })
@@ -490,9 +538,8 @@ async function onTalkClick() {
     return
   }
   try {
-    // 文档要求：每次对讲前重设扬声器/麦克风音量，避免页面残留值与默认值不一致（麦克风默认 0.8）
-    webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
-    webplayer.SetMicVolume(0.8)
+    // 扬声器音量复用当前播放器的音频渲染器；麦克风音量在 talk_started 里设（采样器那时才建好）
+    applyPlayerVolume()
     await webplayer.StartTalk({ url: target })
     clearPlayError()
   } catch (err) {
@@ -504,17 +551,32 @@ async function onTalkClick() {
 function applyVolume() {
   // 拖动音量滑杆自动取消静音
   isMuted.value = false
-  webplayer?.SetVolume(Number(volume.value))
+  applyPlayerVolume()
 }
 
 function toggleMute() {
   // websdk 无 SetMute，静音即 SetVolume(0)，滑杆值仍保留
   isMuted.value = !isMuted.value
-  webplayer?.SetVolume(isMuted.value ? 0 : Number(volume.value))
+  applyPlayerVolume()
 }
 
 function goFullscreen() {
-  webplayer?.FullScreen()
+  // 全屏目标用 .stage（而不是 SDK 内部的 canvas），这样悬浮控制条也在全屏元素内
+  const stage = playerShell.value?.stageEl
+  if (!stage) {
+    return
+  }
+  if (document.fullscreenElement) {
+    document.exitFullscreen?.()
+    return
+  }
+  if (!stage.requestFullscreen) {
+    return
+  }
+  stage.requestFullscreen().catch((err) => {
+    console.warn('全屏失败：', err)
+    setPlayError('全屏失败', err)
+  })
 }
 
 // ---------- 生命周期 ----------
@@ -549,24 +611,17 @@ onMounted(async () => {
 onUnmounted(() => {
   leftPage = true
   stopProgressPolling()
+  clearVolumeSync()
   if (!webplayer) {
     return
   }
-  if (isDownloading.value) {
-    webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
-  }
-  if (isRecording.value) {
-    webplayer.StopRecorde()
-  }
-  if (isTalking.value) {
-    webplayer.StopTalk()
-  }
-  webplayer.Stop()
+  // Destroy 会停掉播放 / 对讲 / 下载，并销毁尺寸观察器和 wasm 解码 worker
+  webplayer.Destroy().catch((err) => console.warn('Destroy:', err))
 })
 </script>
 
 <template>
-  <PlayerShell :overlay-wide="isVod">
+  <PlayerShell ref="playerShell" :overlay-wide="isVod && vodSupportsSeek">
     <template #top>
       <!-- 第 1 行：查询 / 取流条件 -->
       <div class="top-row">
@@ -640,9 +695,16 @@ onUnmounted(() => {
           {{ !hasPlayer ? '播放' : isPaused ? '播放' : '暂停' }}
         </button>
         <span class="field-label">倍速</span>
-        <select v-model.number="playSpeed" class="select" :disabled="!hasPlayer" @change="onSpeedChange">
+        <select
+          v-model.number="playSpeed"
+          class="select"
+          :disabled="!hasPlayer || !vodSupportsSeek"
+          :title="isFlvVod ? 'FLV 回放不支持倍速' : ''"
+          @change="onSpeedChange"
+        >
           <option v-for="opt in SPEED_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
         </select>
+        <span v-if="isFlvVod" class="field-label">FLV 回放不支持倍速和跳播</span>
         <button class="btn" type="button" :disabled="!hasPlayer" @click="onScreenshot">截图</button>
 
         <button
@@ -661,6 +723,7 @@ onUnmounted(() => {
         <input v-model.number="volume" type="range" min="0" max="1" step="0.01" @input="applyVolume" />
         <button class="btn" type="button" :disabled="!hasPlayer" @click="goFullscreen">全屏</button>
         <RecordTimeline
+          v-if="vodSupportsSeek"
           :cur-ts="curTs"
           :sections="timelineSections"
           :disabled="!timelineSections.length"

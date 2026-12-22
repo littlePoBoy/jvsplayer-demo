@@ -7,7 +7,7 @@
 | 项目 | 说明 |
 |------|------|
 | 地址 | 打开 Demo 地址即可，例如 `http://localhost:5173/` |
-| 取流协议 | 直播：`wss` / `https_flv` / `hls`；回放：`wss` / `https_flv` |
+| 取流协议 | 直播：`wss` / `https_flv` / `hls`；回放：`wss` / `https_flv`（FLV 回放不支持倍速和跳播） |
 | 功能 | 直播、录像列表与回放、时间轴跳播、倍速、暂停、对讲、截图、本地录像、下载、音量、全屏 |
 | 优点 | 出图快、延时低；支持 H.264/H.265、硬解；加密传输 |
 | 兼容 | Chrome 85+、Firefox 82.0.3+（依赖浏览器 WebAssembly 支持）；音频 G.711 / AAC |
@@ -23,8 +23,8 @@
     prefixPath: '/', // SDK 文件所在目录
   })
   webplayer.on('codec_loaded', async () => {
-    webplayer.SetVolume(1)
     await webplayer.Play({ url: 'wss://...' }) // 按 URL 自动区分直播 / 回放
+    webplayer.SetVolume(1) // SetVolume 要在 Play 之后调，播放前还没有播放器
   })
   // 停止：webplayer.Stop()
 </script>
@@ -37,7 +37,7 @@
 - SDK 文件（`public/` 下的 `JWebPlayer.bundle.js`、`decoder.wasm` 等）要整体部署到站点根目录，并通过 `prefixPath` 指向该目录。
 - 一个实例同时负责直播、回放、对讲、下载，不要多建。
 - `codec_loaded` 事件触发前，直播、回放、对讲都不可用。
-- 每次播放或对讲前重设 `SetVolume`（默认 1.0）和 `SetMicVolume`（默认 0.8），避免页面残留值和 SDK 默认值不一致。
+- `SetVolume` 要在 `Play()` 之后设置：SDK 播放前没有播放器，且不缓存音量，音频渲染器建好后增益会回到 1.0（Demo 在播放开始后短时间重复设置几次）。`SetMicVolume(0.8)` 同理，要在 `talk_started` 之后调用。
 - 直播模式调用 `Stop()` 会连带关闭对讲；回放模式调用 `Stop()` 不会停止下载，需要另外调 `StopDownload()`。
 - 开放平台取址不要由浏览器直连开放平台域名。页面只请求同源 `/webplayer`，由服务端转发；正式项目由自己的后端保存 AccessToken 并代为取址，只把播放地址交给页面。说明见下方「浏览器不要直连 OpenAPI」。
 - 开放平台返回的播放地址 180 秒内有效，过期需重新获取。
