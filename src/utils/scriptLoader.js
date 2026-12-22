@@ -1,6 +1,6 @@
 /**
  * 按需加载外部全局脚本（JWebPlayer.bundle.js）。
- * 页面级隔离：哪个页面用哪个库就加载哪个，不预加载进全局入口。
+ * 用时才插入 script 标签，不预加载进 index.html 全局入口。
  */
 
 const loadedScripts = new Map()

@@ -10,7 +10,7 @@ import { isAllowedStreamUrl } from '../utils/url.js'
 import RecordTimeline from '../components/RecordTimeline.vue'
 
 // 私协页：公司 websdk 直播 / 回放 / 对讲 / 下载 / 截图 / 录像。
-// 厂商要求：单 WebPlayer 实例承担全部业务；与开源方案页面级隔离。
+// 厂商要求：单 WebPlayer 实例承担全部业务。
 // 接口/事件严格按 websdk使用说明.md 书写，勿凭记忆改签名。
 const BASE_URL = import.meta.env.BASE_URL
 const POLL_INTERVAL_MS = 500
@@ -688,7 +688,7 @@ onUnmounted(() => {
     <template #overlay>
       <!-- 回放模式：暂停/播放、倍速、跳播、录像（对讲为直播专属，不渲染） -->
       <template v-if="isVod">
-        <!-- 第一行：进度条（官方 JTimeLine，红色段 = 有录像）；其下为控制按钮 -->
+        <!-- 控制按钮在上，进度条（官方 JTimeLine，红色段 = 有录像）在下 -->
 
         <button class="btn" type="button" :disabled="!hasPlayer && (!codecReady || !canPlay)" @click="onTogglePause">
           {{ !hasPlayer ? '播放' : isPaused ? '播放' : '暂停' }}

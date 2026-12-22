@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { token, deviceSn, channelId } from '../utils/credentials.js'
 
-// 平台取流控件（各直播页顶栏共用 UI 骨架）：
+// 直播取流控件（私协页直播模式顶栏）：
 // Token / 设备SN / 通道ID / 高标清 → openAPI get_realtime_url_standard 取播放地址。
 // 「获取地址」把结果通过 v-model:url 交给父页面填入播放地址输入框；地址框也可手动填写，播放取当前输入值。
 // 文档：https://open.cloudsee.com/doc/docs/openAPI/media/get_realtime_url_standard
