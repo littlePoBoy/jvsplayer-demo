@@ -40,8 +40,8 @@
 #### 2.1.1 引入sdk
 
 
-```js
-// 将 public 文件夹下的 SDK 文件全部引入到项目中，在个人页面中引入如下 js 文件
+```html
+<!-- 将 public 文件夹下的 SDK 文件全部引入到项目中，在个人页面中引入如下 js 文件 -->
 <script src="JWebPlayer.bundle.js"></script>
 ```
 **注意：SDK文件必须放到WEB服务器的root根目录下，即与index.html放在同级目录，或者在调用play方法时传入路径prefixPath参数**
@@ -52,11 +52,11 @@
 let WebPlayer = JWebPlayer;              // 获取
 options = {
     container: dom,     // 视频容器dom元素          必填   请参照demo使用，推荐div控件(不能是video标签或者canvas标签)
-    prefixPath:,        // sdk路径                必填   请参照demo使用
-	  decodeType:,        // 选择解码器类型           非必填  参照DECODE_TYPE定义：默认、wasm、webcodec、video标签,通常不用特别指定，除非业务场景需要
-    loading_el_str: ,   // loading状态提示生成函数  非必填 请参照demo使用
-    pauseing_el_str: ,  // 暂停状态提示生成函数      非必填  请参照demo使用
-    msg_el_str:,        // 消息提示生成函数         非必填 请参照demo使用,此函数通过this.webplayer.ShowMsg(type，msg)调用， type用于指定具体的css样式，msg为提示内容
+    prefixPath: '/',        // sdk路径                必填   请参照demo使用
+	  decodeType: undefined,        // 选择解码器类型           非必填  参照DECODE_TYPE定义：默认、wasm、webcodec、video标签,通常不用特别指定，除非业务场景需要
+    loading_el_str: undefined,   // loading状态提示生成函数  非必填 请参照demo使用
+    pauseing_el_str: undefined,  // 暂停状态提示生成函数      非必填  请参照demo使用
+    msg_el_str: undefined,        // 消息提示生成函数         非必填 请参照demo使用,此函数通过this.webplayer.ShowMsg(type, msg)调用， type用于指定具体的css样式，msg为提示内容
 }
 this.webplayer = new WebPlayer(options); // 实例化，此实例可以同时完成直播、对讲、回放、下载，不需要另行创建
 ```
@@ -131,20 +131,23 @@ this.webplayer.StopTalk()
 #### 2.1.10 设置音量
 
 ```js
-this.webplayer.SetVolume(vol);    // 设置扬声器音量：vol number 0 ~ 1数字。默认1.0，注意每次欧方前需要重新设置此数值，以免默认值和页面当前值不一致(尤其是不刷新页面多次不同视频时)
-this.webplayer.SetMicVolume(vol); // 设置麦克风音量：vol number 0 ~ 1数字。默认0.8，注意每次对讲前需要重新设置此数值，以免默认值和页面当前值不一致
+this.webplayer.SetVolume(vol);    // 设置扬声器音量：vol number 0 ~ 1数字。默认1.0，注意每次播放后需要重新设置此数值，以免默认值和页面当前值不一致
+this.webplayer.SetMicVolume(vol); // 设置麦克风音量：vol number 0 ~ 1数字。默认0.8，注意每次对讲后需要重新设置此数值，以免默认值和页面当前值不一致
 ```
 
 ### 2.2 回放
 
 #### 2.2.1 引入sdk
 
-```js
+```html
 <script src="JWebPlayer.bundle.js"></script>
- // 在js文件中引入录播进度条 JtimeLine 
- // 提示 JtimeLine.js 不是websdk内部文件，可在demo/src/js文件夹下找到；
- // 时间进度条可自己实现，无需引入JtimeLine.js
-import JTimeLine from "./js/JtimeLine"; 
+```
+
+```js
+ // 在页面组件中引入录播进度条 JTimeLine（示例位置：src/components/RecordTimeline.vue）
+ // 提示 JtimeLine.js 不是 websdk 内部文件，可在本 Demo 的 src/utils/JtimeLine.js 中找到；
+ // 时间进度条可自己实现，无需引入 JtimeLine.js
+import JTimeLine from "../utils/JtimeLine.js";
 ```
 
 #### 2.2.2 初始化
@@ -161,8 +164,8 @@ import JTimeLine from "./js/JtimeLine";
 #####  2.2.2.2  回放进度条初始化
 
 ```js
- //提示 JtimeLine.js 不是websdk内部文件，可在demo/src/js文件夹下找到；
- //     时间进度条可自己实现，无需引入JtimeLine.js
+ // 提示 JtimeLine.js 不是 websdk 内部文件，可在本 Demo 的 src/utils/JtimeLine.js 中找到；
+ // 时间进度条可自己实现，无需引入 JtimeLine.js
 this.jTimeLine = new JTimeLine();
 this.jTimeLine.init({
     id: "canvas", 
@@ -178,16 +181,16 @@ this.jTimeLine.init({
 this.webplayer.Play(
 	{
 		url:"ws://*******************",           // 播放地址                         必填
-        deviceName: '设备名称'，                   // 用在错误提示显示上                非必填 
-        prefixPath：'/',                          // sdk等文件相对根目录的位置 默认"/"  非必填 
+        deviceName: '设备名称',                   // 用在错误提示显示上                非必填 
+        prefixPath: '/',                          // sdk等文件相对根目录的位置 默认"/"  非必填 
 		maxDecodedFrameNumInBuffer: 15,           // 视频解码后最大缓存帧数             非必填   直播默认5帧，回放默认15，视频解码后缓存不宜过大
 		startTime: 0,                             // 回放相对于文件开始的偏移时间        非必填   播放mp4文件时使用
 	}  
 );
 
 //录播时间进度条处理
-//录播时间进度条处理需要播放列表（lsit）
- this.jTimeLine.getRecord(lsit);  // 回放返回的播放list
+//录播时间进度条处理需要播放列表（list）
+ this.jTimeLine.getRecord(list);  // 回放返回的播放list
  this.jTimeLine.run({ time: parseInt(this.webplayer.GetCurTimestamp())}); // 进度条滚动
 
 ```
@@ -265,7 +268,7 @@ this.webplayer.IsPause()      //  true:处于暂停状态，false:未暂停(回�
 #### 2.2.12 获取播放器播放当前帧的时间戳
 
 ```js
-this.webplayer.GetCurTimestamp() //获取播放当前帧的时间戳
+this.webplayer.GetCurTimestamp() //获取播放当前帧的时间戳，单位ms
 ```
 
 #### 2.2.13 开始录像
@@ -317,7 +320,7 @@ JV_WEBPLALYER_EVENT定义的全部事件
  * 描述：当wasm解码器加载成功后触发此事件，如果此事件未触发不能使用直播、对讲、回放功能
  * 例：
  * */ 
-this.webplayer.on('codec_loaded')=>{
+this.webplayer.on('codec_loaded', () => {
 	//todo...
 })
 
@@ -331,7 +334,7 @@ this.webplayer.on('codec_loaded')=>{
  * 描述：直播、回放Play成功后触发此事件。这个和Play接口返回的Promise有同样功能，可以选择一种使用
  * 例：
  * */ 
-this.webplayer.on('media_play_success')=>{
+this.webplayer.on('media_play_success', () => {
 	//todo...
 })
 
@@ -346,7 +349,7 @@ this.webplayer.on('media_play_success')=>{
  * 描述：直播、回放Stop成功后触发此事件。Stop可以被外部主动调用，也可以由内部事件触发(例如直播、回放失败导致关闭)，不论谁调用都会触发此消息
  * 例：
  * */ 
-this.webplayer.on('media_play_stopped')=>{
+this.webplayer.on('media_play_stopped', () => {
 	//todo...
 })
 
@@ -360,7 +363,7 @@ this.webplayer.on('media_play_stopped')=>{
  * 描述：直播异常断开时触发此事件:网络异常、协议解析异常、收到异常断开事件等
  * 例：
  * */ 
-this.webplayer.on('live_failed', msg)=>{
+this.webplayer.on('live_failed', (msg) => {
 	//todo...
 })
 
@@ -374,7 +377,7 @@ this.webplayer.on('live_failed', msg)=>{
  * 描述：回放异常断开时触发此事件:网络异常、协议解析异常、收到异常断开事件等
  * 例：
  * */ 
-this.webplayer.on('vod_failed', msg)=>{
+this.webplayer.on('vod_failed', (msg) => {
 	//todo...
 })
 
@@ -388,7 +391,7 @@ this.webplayer.on('vod_failed', msg)=>{
  * 描述：回放暂停成功时触发此事件
  * 例：
  * */ 
-this.webplayer.on('vod_pausing')=>{
+this.webplayer.on('vod_pausing', () => {
 	//todo...
 })
 
@@ -401,7 +404,7 @@ this.webplayer.on('vod_pausing')=>{
  * 描述：回放倍速成功时触发此事件
  * 例：
  * */ 
-this.webplayer.on('vod_speed', msg)=>{
+this.webplayer.on('vod_speed', (msg) => {
 	//todo...
 })
 
@@ -415,7 +418,7 @@ this.webplayer.on('vod_speed', msg)=>{
  * 描述：回放播放完毕的时候触发此事件，jvmp收到play over事件触发此事件
  * 例：
  * */ 
-this.webplayer.on('vod_over')=>{
+this.webplayer.on('vod_over', () => {
 	//todo...
 })
 
@@ -429,7 +432,7 @@ this.webplayer.on('vod_over')=>{
  * 描述：回放进度更新,周期性消息，用于更新回放进度条
  * 例：
  * */ 
-this.webplayer.on('vod_progress', msg)=>{
+this.webplayer.on('vod_progress', (msg) => {
 	//todo...
 })
 
@@ -443,7 +446,7 @@ this.webplayer.on('vod_progress', msg)=>{
  * 描述：下载异常断开时触发此事件:网络异常、协议解析异常、收到异常断开事件等
  * 例：
  * */ 
-this.webplayer.on('download_failed', msg)=>{
+this.webplayer.on('download_failed', (msg) => {
 	//todo...
 })
 
@@ -457,7 +460,7 @@ this.webplayer.on('download_failed', msg)=>{
  * 描述：下载完毕的时候触发此事件，jvmp收到play over事件触发此事件
  * 例：
  * */ 
-this.webplayer.on('download_over')=>{
+this.webplayer.on('download_over', () => {
 	//todo...
 })
 
@@ -471,7 +474,7 @@ this.webplayer.on('download_over')=>{
  * 描述：下载进度更新,周期性消息，用于更新回放进度条
  * 例：
  * */ 
-this.webplayer.on('download_progress', msg)=>{
+this.webplayer.on('download_progress', (msg) => {
 	//todo...
 })
 
@@ -485,7 +488,7 @@ this.webplayer.on('download_progress', msg)=>{
  * 描述：StopDownload成功后触发此事件。StopDownload可以被外部主动调用，也可以由内部事件触发(例如下载失败、下载完成调用StopDownload)，不论谁调用都会触发此消息
  * 例：
  * */ 
-this.webplayer.on('download_stopped', msg)=>{
+this.webplayer.on('download_stopped', (msg) => {
 	//todo...
 })
 
@@ -499,7 +502,7 @@ this.webplayer.on('download_stopped', msg)=>{
  * 描述：对讲打开成功后触发此事件，jvmp需要收到talk start response
  * 例：
  * */ 
-this.webplayer.on('talk_started')=>{
+this.webplayer.on('talk_started', () => {
 	//todo...
 })
 
@@ -513,7 +516,7 @@ this.webplayer.on('talk_started')=>{
  * 描述：对讲信令响应失败或者启动失败时触发此消息
  * 例：
  * */ 
-this.webplayer.on('talk_failed'， msg)=>{
+this.webplayer.on('talk_failed', (msg) => {
 	//todo...
 })
 
@@ -527,7 +530,7 @@ this.webplayer.on('talk_failed'， msg)=>{
  * 描述：StopTalk调用后，收到talk stop response或者连接直接断开触发此事件。StopTalk可以被外部调用，也可以被内部调用(对讲失败等)，不论谁调用都会触发此消息
  * 例：
  * */ 
-this.webplayer.on('talk_stopped'， msg)=>{
+this.webplayer.on('talk_stopped', (msg) => {
 	//todo...
 })
 
@@ -541,7 +544,7 @@ this.webplayer.on('talk_stopped'， msg)=>{
  * 描述：窗口被隐藏或者窗口由隐藏变为可见时触发。此事件内部会自动处理直播(暂停解码、清理缓存队列)、回放(暂停解码和渲染、发送暂停命令、显示暂停图标)和对讲(音频采样音量置为0)业务，外部仅需要处理外部相关业务即可
  * 例：
  * */ 
-this.webplayer.on('visibility_change', isVisible)=>{
+this.webplayer.on('visibility_change', (isVisible) => {
 	//todo...
 })
 
@@ -555,7 +558,7 @@ this.webplayer.on('visibility_change', isVisible)=>{
  * 描述：录制完毕一个文件时触发此消息(直播或者回放关闭后，即使存在录制文件的保存也不会触发此消息)
  * 例：
  * */ 
-this.webplayer.on('recordered_one_file', fileName)=>{
+this.webplayer.on('recordered_one_file', (fileName) => {
 	//todo...
 })
 

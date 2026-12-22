@@ -615,8 +615,8 @@ onUnmounted(() => {
   if (!webplayer) {
     return
   }
-  // Destroy 会停掉播放 / 对讲 / 下载，并销毁尺寸观察器和 wasm 解码 worker
-  webplayer.Destroy().catch((err) => console.warn('Destroy:', err))
+  // 卸载时调用停止逻辑（内部调用 webplayer.Stop()）；直播模式下会同时关闭对讲
+  onStop()
 })
 </script>
 
