@@ -9,31 +9,21 @@ import { probeCapabilities } from '../utils/capability.js'
 import { isAllowedStreamUrl } from '../utils/url.js'
 import RecordTimeline from '../components/RecordTimeline.vue'
 
-// 私协页：公司 websdk（JVMP 私协）直播 / 回放 / 截图 / 录像。
-// 厂商要求：单 WebPlayer 实例承担全部业务；与开源方案页面级隔离。
-// 接口/事件严格按 websdk/demo的使用说明.md 书写，勿凭记忆改签名。
+// 私协页：公司 websdk 直播 / 回放 / 对讲 / 下载 / 截图 / 录像。
+// 厂商要求：单 WebPlayer 实例承担全部业务。
+// 接口/事件严格按 websdk使用说明.md 书写，勿凭记忆改签名。
 const BASE_URL = import.meta.env.BASE_URL
 const POLL_INTERVAL_MS = 500
-const META_POLL_INTERVAL_MS = 1000
 
-// DECODE_TYPE（wasm_decoder.bundle.js 常量核对）：0=默认(自动)、1=wasm、2=webcodec、3=video标签
-const DECODE_TYPE_OPTIONS = [
-  { value: 0, label: '默认（自动）' },
-  { value: 3, label: 'video标签（MSE）' },
-  { value: 2, label: 'webcodec（硬解）' },
-  { value: 1, label: 'wasm（软解）' },
-]
-const FORCED_DECODE_NAMES = { 1: '指定: WASM（软解）', 2: '指定: WebCodec（硬解）', 3: '指定: video标签（MSE）' }
-
-// 直播/回放选择：决定悬浮条形态（回放走暂停/倍速/跳播/录像/下载），SDK 仍按 URL 自动区分直播/回放
+// 直播/回放选择：决定悬浮条形态（回放走暂停/倍速/跳播/录像），SDK 仍按 URL 自动区分直播/回放
 const MODE_OPTIONS = [
   { value: 'live', label: '直播' },
   { value: 'vod', label: '回放' },
 ]
-// 私协页可选拉流协议（websdk 除 wss 外也支持 flv / hls）
+// 私协页可选拉流协议（websdk 支持 JVMP 私协 wss、flv、hls，见 websdk使用说明.md 1.4）
 const LIVE_PROTOCOL_OPTIONS = ['wss', 'https_flv', 'hls']
 const VOD_PROTOCOL_OPTIONS = ['wss', 'https_flv']
-// 回放倍速（SetSpeed 取值，demo的使用说明.md 2.2.9）
+// 回放倍速（SetSpeed 取值，websdk使用说明.md 2.2.9）
 const SPEED_OPTIONS = [
   { value: 1, label: '1' },
   { value: 2, label: '2' },
@@ -47,6 +37,7 @@ const SPEED_OPTIONS = [
 const containerEl = useTemplateRef('containerEl')
 const sourceBar = useTemplateRef('sourceBar')
 const recordBar = useTemplateRef('recordBar')
+const playerShell = useTemplateRef('playerShell')
 const records = ref([]) // get_record_list 返回的录像文件
 const recordTotal = ref(0)
 const activeRecordKey = ref('')
@@ -55,28 +46,21 @@ const vodUrl = ref('')
 const vodProtocol = ref('wss')
 const playUrlCopied = ref(false)
 const streamMode = ref('live')
-const decodeType = ref(0)
 const volume = ref(1)
 const isMuted = ref(false)
 const codecReady = ref(false)
 const hasPlayer = ref(false)
 const isPaused = ref(false)
 const isTalking = ref(false)
-const talkUrl = ref('')
-const talkDialogVisible = ref(false)
 const isRecording = ref(false)
 const isDownloading = ref(false)
 const curTs = ref(null)
 const playSpeed = ref(1)
-const downloadUrl = ref('')
-const downloadDialogVisible = ref(false)
-const metaInfo = ref(null)
 const capRows = ref([])
+const playError = ref('') // 失败原因，显示在播放器下方；空 = 无错误
 
 let webplayer = null
-let playerOptions = null // 构造 options；Play() 时从其读取 decodeType
 let progressTimer = null
-let metaTimer = null
 let leftPage = false // onMounted 的 await 回来时页面可能已卸载
 
 function normalizeSeconds(value) {
@@ -84,54 +68,11 @@ function normalizeSeconds(value) {
   return value > 1e12 ? value / 1000 : value
 }
 
-function handleProgressMsg(msg) {
-  if (typeof msg === 'number') {
-    const seconds = normalizeSeconds(msg)
-    if (seconds > 1e9) {
-      curTs.value = seconds
-    }
-    return
-  }
-  if (msg && typeof msg === 'object') {
-    for (const key of ['timestamp', 'curTime', 'currentTime', 'pts', 'time', 'cur']) {
-      const value = msg[key]
-      if (typeof value === 'number') {
-        curTs.value = normalizeSeconds(value)
-        return
-      }
-    }
-  }
-}
-
-// 流信息（与各播放页统一口径）。websdk 公开 API 未暴露流元数据（demo的使用说明.md 2.x/3.x
-// 无相关接口），取自内部 m_mediaMetadata（stream_client.bundle.js 解析后经 HandleMetaDataUpdate 存放）：
-// { v: { codecType, width, height, frameRate }, a: { codecType, sampleRate } }。
-// codecType 枚举经 bundle 核对：视频 1=H264 2=H265；音频 1=G711A 2=G711U 4=AAC。
-const VIDEO_CODEC_NAMES = { 1: 'H264', 2: 'H265' }
-const AUDIO_CODEC_NAMES = { 1: 'G711A', 2: 'G711U', 4: 'AAC' }
-
-// websdk 解码器自动链（wasm_decoder.bundle.js）：MSE(video标签) → WebCodec → WASM 软解；
-// decodeType 默认(0)走自动链，实际解码器按右侧能力探测同序推断；指定后展示所选模式。
-const decodeMode = computed(() => {
-  if (decodeType.value !== 0) {
-    return FORCED_DECODE_NAMES[decodeType.value]
-  }
-  const codecName = metaInfo.value ? VIDEO_CODEC_NAMES[metaInfo.value.v?.codecType] : null
-  if (!codecName) {
-    return '自动'
-  }
-  const cap = (label) => capRows.value.some((row) => row.label === label && row.value === '支持')
-  const codecTag = codecName === 'H265' ? 'H.265' : 'H.264'
-  if (cap(`MSE ${codecTag}`)) {
-    return '自动: MSE（video标签）'
-  }
-  if (cap(`WebCodecs ${codecTag}`)) {
-    return '自动: WebCodec（硬解）'
-  }
-  return '自动: WASM（软解）'
-})
-
 const isVod = computed(() => streamMode.value === 'vod')
+// SDK 按 URL 里有没有 .flv 分派 FLV 客户端，FLV 回放不支持倍速和跳播（SendSpeed/SendStartTime 是空实现，也不上报播放进度）。
+// 判定看当前回放地址而不是协议下拉框：改了协议没重新取址时，正在播的还是旧地址。
+const isFlvVod = computed(() => vodUrl.value.includes('.flv'))
+const vodSupportsSeek = computed(() => !isFlvVod.value)
 const currentUrl = computed({
   get: () => (isVod.value ? vodUrl.value : liveUrl.value),
   set: (value) => {
@@ -144,30 +85,68 @@ const currentUrl = computed({
 })
 const canPlay = computed(() => !!currentUrl.value.trim())
 
-const videoRows = computed(() => {
-  const v = metaInfo.value?.v
-  const a = metaInfo.value?.a
-  return [
-    { label: '视频编码', value: v ? (VIDEO_CODEC_NAMES[v.codecType] ?? null) : null },
-    { label: '分辨率', value: v?.width ? `${v.width} × ${v.height}` : null },
-    { label: '帧率', value: v?.frameRate ? `${Math.round(v.frameRate * 100) / 100} fps` : null },
-    { label: '解码模式', value: decodeMode.value },
-    { label: '音频编码', value: metaInfo.value ? (a?.isValid ? (AUDIO_CODEC_NAMES[a.codecType] ?? null) : '无音频') : null },
-    { label: '音频采样率', value: a?.sampleRate ? `${a.sampleRate} Hz` : null },
-  ]
-})
+function formatErrorDetail(detail) {
+  if (detail == null || detail === '') {
+    return ''
+  }
+  if (typeof detail === 'string') {
+    return detail
+  }
+  if (typeof detail === 'object' && detail.message) {
+    return String(detail.message)
+  }
+  try {
+    return JSON.stringify(detail)
+  } catch {
+    return String(detail)
+  }
+}
 
-// ---------- 进度轮询（GetCurTimestamp 驱动自研进度条） ----------
+function setPlayError(prefix, detail) {
+  const text = formatErrorDetail(detail)
+  playError.value = text ? `${prefix}：${text}` : prefix
+}
 
+function clearPlayError() {
+  playError.value = ''
+}
+
+// ---------- 音量同步 ----------
+
+let volumeSyncTimer = null
+
+function clearVolumeSync() {
+  if (volumeSyncTimer) {
+    clearInterval(volumeSyncTimer)
+    volumeSyncTimer = null
+  }
+}
+
+function applyPlayerVolume() {
+  webplayer?.SetVolume(isMuted.value ? 0 : Number(volume.value))
+}
+
+// SDK 的 SetVolume 只在音频渲染器建好后生效，且不缓存数值（渲染器重建后增益回到 1.0）。
+// 播放开始后短时间内重复设置几次，等首帧音频触发的渲染器建好，把页面上的音量补上。
+function syncPlayerVolume() {
+  clearVolumeSync()
+  applyPlayerVolume()
+  let remaining = 6
+  volumeSyncTimer = setInterval(() => {
+    applyPlayerVolume()
+    if (--remaining <= 0) {
+      clearVolumeSync()
+    }
+  }, 500)
+}
+
+// ---------- 进度轮询（GetCurTimestamp 驱动时间轴） ----------
+
+// GetCurTimestamp 是回放接口（websdk使用说明.md 2.2.12），直播时调用会报错，只在回放模式下轮询
 function startProgressPolling() {
   stopProgressPolling()
   progressTimer = setInterval(() => {
     if (!webplayer) {
-      return
-    }
-    // GetCurTimestamp 仅回放 player 有实现（bundle 内 vod player 定义，直播 player 无此方法，
-    // 见 demo的使用说明.md 2.2.12 回放章节），直播模式跳过轮询，避免抛 GetCurTimestamp is not a function
-    if (typeof webplayer.m_player?.GetCurTimestamp !== 'function') {
       return
     }
     const ts = Number(webplayer.GetCurTimestamp())
@@ -184,24 +163,7 @@ function stopProgressPolling() {
   }
 }
 
-// ---------- 流信息轮询（内部 m_mediaMetadata，见 videoRows 注释） ----------
-
-function startMetaPolling() {
-  stopMetaPolling()
-  metaTimer = setInterval(() => {
-    const meta = webplayer?.m_player?.m_mediaMetadata ?? null
-    metaInfo.value = meta ? { v: { ...meta.v }, a: { ...meta.a } } : null
-  }, META_POLL_INTERVAL_MS)
-}
-
-function stopMetaPolling() {
-  if (metaTimer) {
-    clearInterval(metaTimer)
-    metaTimer = null
-  }
-}
-
-// ---------- 事件订阅（事件表见 demo的使用说明.md 第 3 节） ----------
+// ---------- 事件订阅（事件表见 websdk使用说明.md 第 3 节） ----------
 
 function wireEvents(instance) {
   instance.on('codec_loaded', () => {
@@ -210,22 +172,25 @@ function wireEvents(instance) {
   instance.on('media_play_success', () => {
     hasPlayer.value = true
     isPaused.value = false
+    clearPlayError()
   })
   instance.on('media_play_stopped', () => {
     hasPlayer.value = false
     isPaused.value = false
     isTalking.value = false // 直播模式 Stop 会连带关闭对讲
+    isRecording.value = false // 异常断开 / 回放结束时 SDK 内部 Stop 也会关掉录制器
+    clearVolumeSync()
     stopProgressPolling()
-    stopMetaPolling()
-    metaInfo.value = null
   })
   instance.on('live_failed', (msg) => {
     console.warn('live_failed:', msg)
     hasPlayer.value = false
+    setPlayError('直播失败', msg)
   })
   instance.on('vod_failed', (msg) => {
     console.warn('vod_failed:', msg)
     hasPlayer.value = false
+    setPlayError('回放失败', msg)
   })
   instance.on('vod_pausing', () => {
     isPaused.value = true
@@ -235,20 +200,22 @@ function wireEvents(instance) {
     if (typeof msg === 'number') {
       playSpeed.value = msg
     }
+    // SDK 的 SetSpeed 会解除暂停并恢复播放，这里同步暂停态
+    isPaused.value = false
   })
   instance.on('vod_over', () => {
     isPaused.value = true
     stopProgressPolling()
   })
-  instance.on('vod_progress', (msg) => {
-    handleProgressMsg(msg)
-  })
   instance.on('talk_started', () => {
     isTalking.value = true
+    // 文档要求每次对讲前重设麦克风音量（默认 0.8）；采样器在 talk_started 时才建好，提前调用无效
+    instance.SetMicVolume(0.8)
   })
   instance.on('talk_failed', (msg) => {
     console.warn('talk_failed:', msg)
     isTalking.value = false
+    setPlayError('对讲失败', msg)
   })
   instance.on('talk_stopped', () => {
     isTalking.value = false
@@ -256,6 +223,7 @@ function wireEvents(instance) {
   instance.on('download_failed', (msg) => {
     console.warn('download_failed:', msg)
     isDownloading.value = false
+    setPlayError('下载失败', msg)
   })
   instance.on('download_over', () => {
     isDownloading.value = false
@@ -269,31 +237,38 @@ function wireEvents(instance) {
 
 async function onPlay() {
   if (!webplayer) {
+    setPlayError('播放失败', '播放器未初始化')
     return
   }
   if (!codecReady.value) {
+    setPlayError('播放失败', '解码器尚未加载完成')
     return
   }
   // 直播地址来自 StreamSourceBar（获取或手动输入）；回放地址来自顶栏输入框（点击录像写入，也可手动输入）
   const target = isVod.value ? vodUrl.value.trim() : await sourceBar.value.ensureUrl()
-  if (!target || !isAllowedStreamUrl(target)) {
+  if (!target) {
+    setPlayError('播放失败', '播放地址为空')
     return
   }
+  if (!isAllowedStreamUrl(target)) {
+    setPlayError('播放失败', '播放地址无效，仅支持 http / https / ws / wss')
+    return
+  }
+  clearPlayError()
   try {
-    // 文档要求：每次播放前重设音量，避免页面残留值与默认值不一致（静音时按 0 生效）
-    webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
-    // Play() 时从构造 options 读取 decodeType（m_options 即传入对象引用，bundle 核对），播放前同步下拉值
-    playerOptions.decodeType = decodeType.value
     await webplayer.Play({ url: target })
     hasPlayer.value = true
     isPaused.value = false
     playSpeed.value = 1
     curTs.value = null
-    metaInfo.value = null
-    startMetaPolling()
-    startProgressPolling()
+    // SetVolume 必须在 Play 之后：播放前 SDK 还没有播放器，音频渲染器也要等首帧元数据才建好
+    syncPlayerVolume()
+    if (isVod.value) {
+      startProgressPolling()
+    }
   } catch (err) {
     console.warn('播放失败：', err)
+    setPlayError('播放失败', err)
   }
 }
 
@@ -304,6 +279,9 @@ const RECORD_TYPE_NAMES = { alarm: '报警', normal: '普通' }
 function recordKey(rec) {
   return `${rec.fileName}|${rec.startTime}`
 }
+
+// 当前选中的录像；手动输入回放地址时为空，此时无法按录像取下载地址
+const activeRecord = computed(() => records.value.find((rec) => recordKey(rec) === activeRecordKey.value) ?? null)
 
 // yyyyMMddHHmmss → HH:mm:ss
 function formatRecordClock(value) {
@@ -342,6 +320,9 @@ const timelineSections = computed(() =>
 // 时间轴拖动松手：目标时刻落在某段录像内才有效。
 // 播放地址按单个录像的起止取得，所以目标在当前录像内用 SetStartTime，在其他录像内则换取该录像的地址重新播放再跳转。
 async function onTimelineSeek(unixSeconds) {
+  if (!vodSupportsSeek.value) {
+    return
+  }
   const target = Math.floor(unixSeconds)
   const span = recordSpans.value.find((s) => target >= s.start && target <= s.end)
   if (!webplayer || !span) {
@@ -354,15 +335,24 @@ async function onTimelineSeek(unixSeconds) {
     }
   }
   curTs.value = target // 先行更新进度，避免等下一次轮询才动
-  webplayer.SetStartTime(target).catch((err) => console.warn('SetStartTime:', err))
+  webplayer.SetStartTime(target).catch((err) => {
+    console.warn('SetStartTime:', err)
+    setPlayError('跳播失败', err)
+  })
 }
 
 async function onPlayRecord(rec) {
-  if (!webplayer || !codecReady.value) {
+  if (!webplayer) {
+    setPlayError('播放失败', '播放器未初始化')
+    return
+  }
+  if (!codecReady.value) {
+    setPlayError('播放失败', '解码器尚未加载完成')
     return
   }
   const url = await recordBar.value.getPlaybackUrl(rec)
   if (!url) {
+    setPlayError('播放失败', '未能获取回放地址')
     return
   }
   activeRecordKey.value = recordKey(rec)
@@ -389,16 +379,23 @@ function copyPlayUrl() {
       playUrlCopied.value = true
       setTimeout(() => (playUrlCopied.value = false), 1500)
     })
-    .catch((err) => console.warn('复制失败：', err))
+    .catch((err) => {
+      console.warn('复制失败：', err)
+      setPlayError('复制失败', err)
+    })
 }
 
 function onStop() {
   if (!webplayer) {
     return
   }
+  clearPlayError()
   // 文档：回放模式 Stop 不会关闭下载，这里主动补停；直播模式 Stop 会连带关闭对讲
   if (isDownloading.value) {
-    webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
+    webplayer.StopDownload().catch((err) => {
+      console.warn('StopDownload:', err)
+      setPlayError('停止下载失败', err)
+    })
   }
   if (isRecording.value) {
     webplayer.StopRecorde()
@@ -406,18 +403,18 @@ function onStop() {
   }
   webplayer.Stop()
   stopProgressPolling()
-  stopMetaPolling()
-  metaInfo.value = null
+  clearVolumeSync()
   hasPlayer.value = false
   isPaused.value = false
   playSpeed.value = 1
   curTs.value = null
 }
 
-// ---------- 回放控制（demo的使用说明.md 2.2：Pause/Resume/SetSpeed/SetStartTime/StartDownload） ----------
+// ---------- 回放控制（websdk使用说明.md 2.2：Pause/Resume/SetSpeed/SetStartTime/StartDownload） ----------
 
 function onModeChange() {
   playUrlCopied.value = false
+  clearPlayError()
   // 直播/回放切换后当前播放上下文失效，先停止
   if (hasPlayer.value || isDownloading.value) {
     onStop()
@@ -437,12 +434,14 @@ function onTogglePause() {
     webplayer.Resume().catch((err) => {
       console.warn('Resume:', err)
       isPaused.value = true
+      setPlayError('恢复播放失败', err)
     })
   } else {
     isPaused.value = true
     webplayer.Pause().catch((err) => {
       console.warn('Pause:', err)
       isPaused.value = false
+      setPlayError('暂停失败', err)
     })
   }
 }
@@ -451,39 +450,55 @@ function onSpeedChange() {
   if (!webplayer) {
     return
   }
-  webplayer.SetSpeed(Number(playSpeed.value)).catch((err) => console.warn('SetSpeed:', err))
+  // SDK 的 SetSpeed 会解除暂停并恢复播放，暂停状态下改倍速时同步 UI
+  const wasPaused = isPaused.value
+  isPaused.value = false
+  webplayer.SetSpeed(Number(playSpeed.value)).catch((err) => {
+    isPaused.value = wasPaused
+    console.warn('SetSpeed:', err)
+    setPlayError('倍速设置失败', err)
+  })
 }
 
-function onToggleDownload() {
+async function onToggleDownload() {
   if (isDownloading.value) {
-    webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
+    webplayer.StopDownload().catch((err) => {
+      console.warn('StopDownload:', err)
+      setPlayError('停止下载失败', err)
+    })
     return
   }
-  if (!downloadUrl.value) {
-    downloadUrl.value = vodUrl.value
-  }
-  downloadDialogVisible.value = true
-}
-
-async function onDownloadConfirm() {
-  const target = downloadUrl.value.trim()
-  if (!webplayer || !isAllowedStreamUrl(target)) {
+  // 下载地址由 openAPI get_download_standard_url_bytime 按当前录像的起止时间取得，失败原因显示在顶栏
+  const target = await recordBar.value.getDownloadUrl(activeRecord.value)
+  if (!webplayer) {
+    setPlayError('下载失败', '播放器未初始化')
     return
   }
-  downloadDialogVisible.value = false
+  if (!target) {
+    setPlayError('下载失败', '未能获取下载地址')
+    return
+  }
+  if (!isAllowedStreamUrl(target)) {
+    setPlayError('下载失败', '下载地址无效，仅支持 http / https / ws / wss')
+    return
+  }
   try {
     await webplayer.StartDownload({ url: target })
     isDownloading.value = true
+    clearPlayError()
   } catch (err) {
     console.warn('下载启动失败：', err)
+    setPlayError('下载启动失败', err)
   }
 }
 
 async function onScreenshot() {
   try {
     await webplayer.ScreenShot({ type: 'download', format: 'png' })
+    clearPlayError()
   } catch (err) {
     console.warn('截图失败：', err)
+    setPlayError('截图失败', err)
   }
 }
 
@@ -496,49 +511,72 @@ async function onToggleRecord() {
   try {
     await webplayer.StartRecorde()
     isRecording.value = true
+    clearPlayError()
   } catch (err) {
     console.warn('录像启动失败：', err)
+    setPlayError('录像启动失败', err)
   }
 }
 
-function onTalkClick() {
+async function onTalkClick() {
   if (isTalking.value) {
     webplayer.StopTalk() // talk_stopped 事件里复位 isTalking
     return
   }
-  talkDialogVisible.value = true
-}
-
-async function onTalkConfirm() {
-  const target = talkUrl.value.trim()
-  if (!webplayer || !isAllowedStreamUrl(target)) {
+  // 对讲地址由 openAPI get_voice_url_standard 取得，失败原因显示在顶栏
+  const target = await sourceBar.value.fetchTalkUrl()
+  if (!webplayer) {
+    setPlayError('对讲失败', '播放器未初始化')
     return
   }
-  talkDialogVisible.value = false
+  if (!target) {
+    setPlayError('对讲失败', '未能获取对讲地址')
+    return
+  }
+  if (!isAllowedStreamUrl(target)) {
+    setPlayError('对讲失败', '对讲地址无效，仅支持 http / https / ws / wss')
+    return
+  }
   try {
-    // 文档要求：每次对讲前重设扬声器/麦克风音量，避免页面残留值与默认值不一致（麦克风默认 0.8）
-    webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
-    webplayer.SetMicVolume(0.8)
+    // 扬声器音量复用当前播放器的音频渲染器；麦克风音量在 talk_started 里设（采样器那时才建好）
+    applyPlayerVolume()
     await webplayer.StartTalk({ url: target })
+    clearPlayError()
   } catch (err) {
     console.warn('对讲启动失败：', err)
+    setPlayError('对讲启动失败', err)
   }
 }
 
 function applyVolume() {
   // 拖动音量滑杆自动取消静音
   isMuted.value = false
-  webplayer?.SetVolume(Number(volume.value))
+  applyPlayerVolume()
 }
 
 function toggleMute() {
   // websdk 无 SetMute，静音即 SetVolume(0)，滑杆值仍保留
   isMuted.value = !isMuted.value
-  webplayer?.SetVolume(isMuted.value ? 0 : Number(volume.value))
+  applyPlayerVolume()
 }
 
 function goFullscreen() {
-  webplayer?.FullScreen()
+  // 全屏目标用 .stage（而不是 SDK 内部的 canvas），这样悬浮控制条也在全屏元素内
+  const stage = playerShell.value?.stageEl
+  if (!stage) {
+    return
+  }
+  if (document.fullscreenElement) {
+    document.exitFullscreen?.()
+    return
+  }
+  if (!stage.requestFullscreen) {
+    return
+  }
+  stage.requestFullscreen().catch((err) => {
+    console.warn('全屏失败：', err)
+    setPlayError('全屏失败', err)
+  })
 }
 
 // ---------- 生命周期 ----------
@@ -550,11 +588,12 @@ onMounted(async () => {
   }
   capRows.value = caps
   try {
-    await loadScript(`${BASE_URL}websdk/JWebPlayer.bundle.js`)
+    await loadScript(`${BASE_URL}JWebPlayer.bundle.js`)
   } catch (err) {
     // 加载失败通常是部署问题，保留提示文本便于排查
     if (!leftPage) {
-      console.warn(`websdk 加载失败：${err.message}。请确认 SDK 文件已部署到 public/websdk/。`)
+      console.warn(`websdk 加载失败：${err.message}。请确认 SDK 文件已部署到 public/。`)
+      setPlayError('websdk 加载失败', `${err.message}。请确认 SDK 文件已部署到 public/`)
     }
     return
   }
@@ -562,37 +601,27 @@ onMounted(async () => {
   if (leftPage || !containerEl.value) {
     return
   }
-  playerOptions = {
+  webplayer = new window.JWebPlayer({
     container: containerEl.value,
-    prefixPath: `${BASE_URL}websdk/`,
-    decodeType: decodeType.value,
-  }
-  webplayer = new window.JWebPlayer(playerOptions)
+    prefixPath: BASE_URL,
+  })
   wireEvents(webplayer)
 })
 
 onUnmounted(() => {
   leftPage = true
   stopProgressPolling()
-  stopMetaPolling()
+  clearVolumeSync()
   if (!webplayer) {
     return
   }
-  if (isDownloading.value) {
-    webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
-  }
-  if (isRecording.value) {
-    webplayer.StopRecorde()
-  }
-  if (isTalking.value) {
-    webplayer.StopTalk()
-  }
-  webplayer.Stop()
+  // 卸载时调用停止逻辑（内部调用 webplayer.Stop()）；直播模式下会同时关闭对讲
+  onStop()
 })
 </script>
 
 <template>
-  <PlayerShell :overlay-wide="isVod">
+  <PlayerShell ref="playerShell" :overlay-wide="isVod && vodSupportsSeek">
     <template #top>
       <!-- 第 1 行：查询 / 取流条件 -->
       <div class="top-row">
@@ -612,7 +641,6 @@ onUnmounted(() => {
           v-model:url="liveUrl"
           protocol-type="wss"
           :protocol-options="LIVE_PROTOCOL_OPTIONS"
-          hide-url
           @play="onPlay"
         />
       </div>
@@ -633,14 +661,18 @@ onUnmounted(() => {
         <button class="btn" type="button" :disabled="!canPlay" @click="copyPlayUrl">
           {{ playUrlCopied ? '已复制' : '复制' }}
         </button>
-        <label class="checkbox-label">
-          解码模式
-          <select v-model="decodeType" class="select">
-            <option v-for="opt in DECODE_TYPE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </label>
         <button class="btn btn-primary" type="button" :disabled="!codecReady || !canPlay" @click="onPlay">播放</button>
         <button class="btn" type="button" :disabled="!hasPlayer" @click="onStop">停止</button>
+        <button
+          v-if="isVod"
+          class="btn"
+          type="button"
+          :class="{ 'btn-danger': isDownloading }"
+          :disabled="!isDownloading && (!codecReady || !activeRecord)"
+          @click="onToggleDownload"
+        >
+          {{ isDownloading ? '停止下载' : '下载' }}
+        </button>
       </div>
     </template>
 
@@ -649,18 +681,29 @@ onUnmounted(() => {
       <div ref="containerEl" class="stage-host"></div>
     </template>
 
+    <template #status>
+      <p v-if="playError" class="play-error" role="alert">{{ playError }}</p>
+    </template>
+
     <template #overlay>
-      <!-- 回放模式：暂停/播放、倍速、跳播、录像、下载（对讲为直播专属，不渲染） -->
+      <!-- 回放模式：暂停/播放、倍速、跳播、录像（对讲为直播专属，不渲染） -->
       <template v-if="isVod">
-        <!-- 第一行：进度条（官方 JTimeLine，红色段 = 有录像）；其下为控制按钮 -->
+        <!-- 控制按钮在上，进度条（官方 JTimeLine，红色段 = 有录像）在下 -->
 
         <button class="btn" type="button" :disabled="!hasPlayer && (!codecReady || !canPlay)" @click="onTogglePause">
           {{ !hasPlayer ? '播放' : isPaused ? '播放' : '暂停' }}
         </button>
         <span class="field-label">倍速</span>
-        <select v-model.number="playSpeed" class="select" :disabled="!hasPlayer" @change="onSpeedChange">
+        <select
+          v-model.number="playSpeed"
+          class="select"
+          :disabled="!hasPlayer || !vodSupportsSeek"
+          :title="isFlvVod ? 'FLV 回放不支持倍速' : ''"
+          @change="onSpeedChange"
+        >
           <option v-for="opt in SPEED_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
         </select>
+        <span v-if="isFlvVod" class="field-label">FLV 回放不支持倍速和跳播</span>
         <button class="btn" type="button" :disabled="!hasPlayer" @click="onScreenshot">截图</button>
 
         <button
@@ -672,15 +715,6 @@ onUnmounted(() => {
         >
           {{ isRecording ? '停止录像' : '开始录像' }}
         </button>
-        <button
-          class="btn"
-          type="button"
-          :class="{ 'btn-danger': isDownloading }"
-          :disabled="!hasPlayer"
-          @click="onToggleDownload"
-        >
-          {{ isDownloading ? '停止下载' : '下载' }}
-        </button>
         <button class="btn" type="button" @click="toggleMute">
           {{ isMuted ? '取消静音' : '静音' }}
         </button>
@@ -688,6 +722,7 @@ onUnmounted(() => {
         <input v-model.number="volume" type="range" min="0" max="1" step="0.01" @input="applyVolume" />
         <button class="btn" type="button" :disabled="!hasPlayer" @click="goFullscreen">全屏</button>
         <RecordTimeline
+          v-if="vodSupportsSeek"
           :cur-ts="curTs"
           :sections="timelineSections"
           :disabled="!timelineSections.length"
@@ -763,46 +798,9 @@ onUnmounted(() => {
     </template>
 
     <template #info>
-      <InfoPanel title="视频信息" :rows="videoRows" />
       <InfoPanel title="浏览器 / 解码能力" :rows="capRows" />
     </template>
   </PlayerShell>
-
-  <!-- 对讲地址弹窗：点击悬浮条「开始对讲」弹出，确定后 StartTalk -->
-  <div v-if="talkDialogVisible" class="dialog-mask" @click.self="talkDialogVisible = false">
-    <div class="dialog">
-      <div class="dialog-title">开始对讲</div>
-      <input
-        v-model="talkUrl"
-        class="input dialog-input"
-        type="text"
-        placeholder="对讲地址（ws://…）"
-        @keyup.enter="onTalkConfirm"
-      />
-      <div class="dialog-actions">
-        <button class="btn" type="button" @click="talkDialogVisible = false">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="!talkUrl.trim()" @click="onTalkConfirm">确定</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 下载地址弹窗（回放）：确定后 StartDownload -->
-  <div v-if="downloadDialogVisible" class="dialog-mask" @click.self="downloadDialogVisible = false">
-    <div class="dialog">
-      <div class="dialog-title">下载录像</div>
-      <input
-        v-model="downloadUrl"
-        class="input dialog-input"
-        type="text"
-        placeholder="下载地址（ws://…）"
-        @keyup.enter="onDownloadConfirm"
-      />
-      <div class="dialog-actions">
-        <button class="btn" type="button" @click="downloadDialogVisible = false">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="!downloadUrl.trim()" @click="onDownloadConfirm">确定</button>
-      </div>
-    </div>
-  </div>
 </template>
 
 <style scoped>
@@ -817,6 +815,17 @@ onUnmounted(() => {
 .source-url {
   flex: 1 1 260px;
   min-width: 180px;
+}
+
+.play-error {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-danger);
+  background: #fef2f2;
+  border-top: 1px solid var(--color-border);
+  word-break: break-all;
 }
 
 .record-panel {
@@ -925,40 +934,5 @@ onUnmounted(() => {
 
 .record-type.is-alarm {
   background: var(--color-danger);
-}
-
-.dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(420px, calc(100vw - 32px));
-  padding: 16px;
-  border-radius: 8px;
-  background: var(--color-panel);
-}
-
-.dialog-title {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.dialog-input {
-  width: 100%;
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 </style>

@@ -2,27 +2,27 @@
 import { computed, ref, watch } from 'vue'
 import { token, deviceSn, channelId } from '../utils/credentials.js'
 
-// 平台取流控件（各直播页顶栏共用 UI 骨架）：
+// 直播取流控件（私协页直播模式顶栏）：
 // Token / 设备SN / 通道ID / 高标清 → openAPI get_realtime_url_standard 取播放地址。
-// 「获取地址」把结果填入播放地址输入框（含复制）；地址框也可手动填写，播放取当前输入值。
+// 「获取地址」把结果通过 v-model:url 交给父页面填入播放地址输入框；地址框也可手动填写，播放取当前输入值。
 // 文档：https://open.cloudsee.com/doc/docs/openAPI/media/get_realtime_url_standard
 // 高清=主码流 streamId 0、标清=次码流 streamId 1；返回地址 180 秒有效，过期需重新「获取地址」。
 const props = defineProps({
   protocolType: { type: String, required: true }, // http_flv | https_flv | wss | hls | rtmp
   protocolOptions: { type: Array, default: () => [] }, // 非空时在「获取地址」前渲染协议下拉框
-  hideUrl: { type: Boolean, default: false }, // true 时由父页面自行渲染地址框与复制按钮（如两行布局）
 })
-const emit = defineEmits(['play', 'update:hasUrl'])
+const emit = defineEmits(['play'])
 
 const OPENAPI_BASE_URL = __OPENAPI_BASE_URL__.replace(/\/+$/, '')
 const ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_realtime_url_standard`
+// 对讲取址：https://open.cloudsee.com/doc/docs/openAPI/media/get_voice_url_standard
+const VOICE_ENDPOINT = `${OPENAPI_BASE_URL}/v1/api/device/video/get_voice_url_standard`
 
 const quality = ref(0) // 0=高清(主码流) 1=标清(次码流)
 const selectedProtocol = ref(props.protocolType)
 const playUrl = defineModel('url', { default: '' })
 const hasUrl = computed(() => !!playUrl.value.trim())
 const fetchError = ref('')
-const copied = ref(false)
 
 watch(
   () => props.protocolType,
@@ -30,11 +30,10 @@ watch(
     selectedProtocol.value = value
   },
 )
-watch(hasUrl, (value) => emit('update:hasUrl', value), { immediate: true })
 
-async function fetchUrl() {
+// 请求 openAPI 取地址，成功返回 data.url，失败返回 ''（错误写入 fetchError 展示在顶栏）
+async function requestUrl(endpoint, body) {
   fetchError.value = ''
-  playUrl.value = ''
   const sn = deviceSn.value.trim()
   const channel = Number(channelId.value)
   if (!token.value.trim() || !sn || channelId.value.trim() === '' || !Number.isInteger(channel) || channel < 0) {
@@ -42,19 +41,13 @@ async function fetchUrl() {
     return ''
   }
   try {
-    const res = await fetch(ENDPOINT, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Token': token.value.trim() },
-      body: JSON.stringify({
-        deviceSn: sn,
-        channelId: channel,
-        streamId: quality.value,
-        protocolType: selectedProtocol.value,
-      }),
+      body: JSON.stringify({ deviceSn: sn, channelId: channel, ...body }),
     })
     const data = await res.json()
     if (data.code === 1000 && data.data?.url) {
-      playUrl.value = data.data.url
       return data.data.url
     }
     fetchError.value = `取址失败：${data.code} ${data.msg}`
@@ -62,6 +55,17 @@ async function fetchUrl() {
     fetchError.value = `取址失败：${err.message}`
   }
   return ''
+}
+
+async function fetchUrl() {
+  playUrl.value = ''
+  playUrl.value = await requestUrl(ENDPOINT, { streamId: quality.value, protocolType: selectedProtocol.value })
+  return playUrl.value
+}
+
+// 对讲地址：websdk 对讲走 wss
+function fetchTalkUrl() {
+  return requestUrl(VOICE_ENDPOINT, { protocolType: 'wss' })
 }
 
 // 播放取址：地址框有值直接用（可为手动输入或 180 秒内取到的地址），为空才兜底取一次
@@ -75,17 +79,7 @@ function emitPlay() {
   }
 }
 
-function copyUrl() {
-  navigator.clipboard
-    .writeText(playUrl.value.trim())
-    .then(() => {
-      copied.value = true
-      setTimeout(() => (copied.value = false), 1500)
-    })
-    .catch((err) => console.warn('复制失败：', err))
-}
-
-defineExpose({ ensureUrl })
+defineExpose({ ensureUrl, fetchTalkUrl })
 </script>
 
 <template>
@@ -121,21 +115,7 @@ defineExpose({ ensureUrl })
       <option v-for="opt in protocolOptions" :key="opt" :value="opt">{{ opt }}</option>
     </select>
     <button class="btn" type="button" @click="fetchUrl">获取地址</button>
-    <div v-if="!hideUrl" class="source-url-group">
-      <input
-        v-model="playUrl"
-        class="input source-url"
-        type="text"
-        placeholder="点击“获取地址”或手动输入"
-        :class="{ 'url-error': fetchError }"
-        :title="fetchError || playUrl"
-        @keyup.enter="emitPlay"
-      />
-    </div>
     <span v-if="fetchError" class="url-error fetch-error" :title="fetchError">{{ fetchError }}</span>
-    <button v-if="!hideUrl" class="btn" type="button" :disabled="!hasUrl" @click="copyUrl">
-      {{ copied ? '已复制' : '复制' }}
-    </button>
   </div>
 </template>
 
@@ -180,19 +160,6 @@ defineExpose({ ensureUrl })
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: #fff;
-}
-
-.source-url-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 220px;
-  min-width: 300px;
-}
-
-.source-url {
-  flex: 1 1 180px;
-  min-width: 160px;
 }
 
 .fetch-error {
