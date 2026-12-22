@@ -15,7 +15,7 @@ import RecordTimeline from '../components/RecordTimeline.vue'
 const BASE_URL = import.meta.env.BASE_URL
 const POLL_INTERVAL_MS = 500
 
-// 直播/回放选择：决定悬浮条形态（回放走暂停/倍速/跳播/录像/下载），SDK 仍按 URL 自动区分直播/回放
+// 直播/回放选择：决定悬浮条形态（回放走暂停/倍速/跳播/录像），SDK 仍按 URL 自动区分直播/回放
 const MODE_OPTIONS = [
   { value: 'live', label: '直播' },
   { value: 'vod', label: '回放' },
@@ -199,7 +199,7 @@ function recordKey(rec) {
   return `${rec.fileName}|${rec.startTime}`
 }
 
-// 当前播放的录像；手动输入回放地址时为空，此时无法按录像取下载地址
+// 当前选中的录像；手动输入回放地址时为空，此时无法按录像取下载地址
 const activeRecord = computed(() => records.value.find((rec) => recordKey(rec) === activeRecordKey.value) ?? null)
 
 // yyyyMMddHHmmss → HH:mm:ss
@@ -516,6 +516,16 @@ onUnmounted(() => {
         </button>
         <button class="btn btn-primary" type="button" :disabled="!codecReady || !canPlay" @click="onPlay">播放</button>
         <button class="btn" type="button" :disabled="!hasPlayer" @click="onStop">停止</button>
+        <button
+          v-if="isVod"
+          class="btn"
+          type="button"
+          :class="{ 'btn-danger': isDownloading }"
+          :disabled="!isDownloading && (!codecReady || !activeRecord)"
+          @click="onToggleDownload"
+        >
+          {{ isDownloading ? '停止下载' : '下载' }}
+        </button>
       </div>
     </template>
 
@@ -525,7 +535,7 @@ onUnmounted(() => {
     </template>
 
     <template #overlay>
-      <!-- 回放模式：暂停/播放、倍速、跳播、录像、下载（对讲为直播专属，不渲染） -->
+      <!-- 回放模式：暂停/播放、倍速、跳播、录像（对讲为直播专属，不渲染） -->
       <template v-if="isVod">
         <!-- 第一行：进度条（官方 JTimeLine，红色段 = 有录像）；其下为控制按钮 -->
 
@@ -546,15 +556,6 @@ onUnmounted(() => {
           @click="onToggleRecord"
         >
           {{ isRecording ? '停止录像' : '开始录像' }}
-        </button>
-        <button
-          class="btn"
-          type="button"
-          :class="{ 'btn-danger': isDownloading }"
-          :disabled="!hasPlayer || !activeRecord"
-          @click="onToggleDownload"
-        >
-          {{ isDownloading ? '停止下载' : '下载' }}
         </button>
         <button class="btn" type="button" @click="toggleMute">
           {{ isMuted ? '取消静音' : '静音' }}
