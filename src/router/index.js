@@ -1,6 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
-// 当前只对外展示私协页；FLV / HLS / h265web.js 对照页与说明页源码保留在 src/views/ 供参考，未注册路由。
 const routes = [
   { path: '/', redirect: '/private' },
   {

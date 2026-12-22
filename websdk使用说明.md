@@ -3,7 +3,7 @@
 ## 1. 功能特性说明
 
 ### 1.1 简述
-本文档主要对websdk使用说明，websdk位于public/websdk 文件夹中
+本文档主要对websdk使用说明，websdk位于 public 文件夹中
 
 ### 1.2 支持的格式
 
@@ -41,7 +41,7 @@
 
 
 ```js
-// 将public/websdk文件夹下的文件全部引入到项目中，在个人页面中引入如下js文件
+// 将 public 文件夹下的 SDK 文件全部引入到项目中，在个人页面中引入如下 js 文件
 <script src="JWebPlayer.bundle.js"></script>
 ```
 **注意：SDK文件必须放到WEB服务器的root根目录下，即与index.html放在同级目录，或者在调用play方法时传入路径prefixPath参数**

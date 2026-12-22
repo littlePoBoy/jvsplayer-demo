@@ -526,12 +526,12 @@ onMounted(async () => {
   }
   capRows.value = caps
   try {
-    await loadScript(`${BASE_URL}websdk/JWebPlayer.bundle.js`)
+    await loadScript(`${BASE_URL}JWebPlayer.bundle.js`)
   } catch (err) {
     // 加载失败通常是部署问题，保留提示文本便于排查
     if (!leftPage) {
-      console.warn(`websdk 加载失败：${err.message}。请确认 SDK 文件已部署到 public/websdk/。`)
-      setPlayError('websdk 加载失败', `${err.message}。请确认 SDK 文件已部署到 public/websdk/`)
+      console.warn(`websdk 加载失败：${err.message}。请确认 SDK 文件已部署到 public/。`)
+      setPlayError('websdk 加载失败', `${err.message}。请确认 SDK 文件已部署到 public/`)
     }
     return
   }
@@ -541,7 +541,7 @@ onMounted(async () => {
   }
   webplayer = new window.JWebPlayer({
     container: containerEl.value,
-    prefixPath: `${BASE_URL}websdk/`,
+    prefixPath: BASE_URL,
   })
   wireEvents(webplayer)
 })

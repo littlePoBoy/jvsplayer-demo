@@ -2,7 +2,7 @@
   "name": "jvsplayer-demo",
   "version": "0.1.0",
   "private": true,
-  "description": "公司平台 Web 播放参考 Demo：websdk 私协（FLV/HLS 与 h265web.js 对照页源码仅供参考，未上线）",
+  "description": "公司平台 Web 播放参考 Demo：websdk 私协直播、回放、对讲、下载",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,8 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "hls.js": "^1.7.4",
-    "mpegts.js": "^1.8.2",
     "vue": "^3.5.44",
     "vue-router": "^4.6.4"
   },

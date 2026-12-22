@@ -16,11 +16,11 @@
 
 ```html
 <div id="player" style="width: 640px; height: 360px"></div>
-<script src="/websdk/JWebPlayer.bundle.js"></script>
+<script src="/JWebPlayer.bundle.js"></script>
 <script>
   const webplayer = new JWebPlayer({
     container: document.getElementById('player'), // 必须是 div
-    prefixPath: '/websdk/', // SDK 文件所在目录
+    prefixPath: '/', // SDK 文件所在目录
   })
   webplayer.on('codec_loaded', async () => {
     webplayer.SetVolume(1)
@@ -34,11 +34,12 @@
 
 ## 接入要点
 
-- SDK 文件（`public/websdk/` 下全部文件）要整体部署，并通过 `prefixPath` 指向所在目录。
+- SDK 文件（`public/` 下的 `JWebPlayer.bundle.js`、`decoder.wasm` 等）要整体部署到站点根目录，并通过 `prefixPath` 指向该目录。
 - 一个实例同时负责直播、回放、对讲、下载，不要多建。
 - `codec_loaded` 事件触发前，直播、回放、对讲都不可用。
 - 每次播放或对讲前重设 `SetVolume`（默认 1.0）和 `SetMicVolume`（默认 0.8），避免页面残留值和 SDK 默认值不一致。
 - 直播模式调用 `Stop()` 会连带关闭对讲；回放模式调用 `Stop()` 不会停止下载，需要另外调 `StopDownload()`。
+- 开放平台取址不要由浏览器直连开放平台域名。页面只请求同源 `/webplayer`，由服务端转发；正式项目由自己的后端保存 AccessToken 并代为取址，只把播放地址交给页面。说明见下方「浏览器不要直连 OpenAPI」。
 - 开放平台返回的播放地址 180 秒内有效，过期需重新获取。
 - 点击「开始对讲」「下载」时自动调开放平台取对讲地址、当前录像的下载地址；手动输入回放地址播放时无法下载。
 - 录像列表时间按浏览器本地时区解析，默认设备与浏览器在同一时区。
@@ -70,18 +71,25 @@ npm install
 npm run dev
 ```
 
-播放地址可以手填。顶栏「获取地址」会带 AccessToken、设备 SN、通道 ID 请求平台 openAPI，结果填回输入框。Token 只保存在本机浏览器 `localStorage`，不要写进代码或提交到仓库。
+播放地址可以手填。顶栏「获取地址」会带 AccessToken、设备 SN、通道 ID 请求**本站同源**的 `/webplayer/...`，结果填回输入框。页面代码里没有开放平台域名。
 
-`/webplayer` 反代只为了在本 Demo 里演示浏览器如何请求开放平台接口（取实时地址、录像列表、回放地址）。开发服务器把页面上的 `/webplayer` 转到平台 openAPI，并去掉这个前缀；默认测试环境是 `https://apitest.cloudsee.com:6443`。换成自己的环境：
+### 浏览器不要直连 OpenAPI
+
+取直播地址、对讲地址、录像列表、回放地址、下载地址都要带 `X-Token`。本 Demo 能在页面上点「获取地址」，是因为请求先打到同源 `/webplayer`，再由服务端转到 openAPI：
+
+- `npm run dev`：Vite 把 `/webplayer` 转到 `OPENAPI_PROXY_TARGET`（未配置时是 `https://apitest.cloudsee.com:6443`），并去掉这个前缀。代理目标只在开发进程里使用，不会打进前端包。
+- `npm run build` 之后没有这条代理。静态文件单独打开时，「获取地址」请求会失败。若仍要用本 Demo 演示取址，需要自己把 `/webplayer` 反代到 openAPI 并去掉前缀。
+
+换成自己的环境：
 
 ```bash
 cp .env.example .env
 # 编辑 OPENAPI_PROXY_TARGET
 ```
 
-实际项目不要照搬这条反代。开放平台请求应按自己的网关、鉴权和路径来发，本 Demo 的 `/webplayer` 前缀、`vite` 代理和下面的 nginx 示例都只说明演示时请求是怎么走出去的。
+正式项目不要照搬页面里的 `fetch('/webplayer/...')` 和 `X-Token`。开放平台当前对跨域预检返回 `Access-Control-Allow-Origin: *`，浏览器直接 POST 开放平台域名在技术上可以通，但 AccessToken 会出现在前端代码或 `localStorage` 里，打开页面的人都能拿去调用开放平台。应由自己的后端保存 Token、代为取址，只把播放地址交给页面。本 Demo 把 Token 存在本机浏览器 `localStorage`，只为了本地演示，不要写进代码或提交到仓库。
 
-`npm run build` 之后没有开发代理。若只是把本 Demo 静态部署出来继续演示，需要自行把 `/webplayer` 反代到 openAPI，并去掉这个前缀，例如：
+`/webplayer` 前缀、Vite 代理和下面的 nginx 示例只说明**本 Demo 演示时**请求是怎么走出去的：
 
 ```nginx
 location /webplayer/ {
@@ -90,14 +98,20 @@ location /webplayer/ {
 }
 ```
 
-## 其他参考页（未上线）
+## 只播 FLV / HLS 时
 
-FLV（mpegts.js）、HLS（hls.js）、h265web.js 对照页和说明页的源码仍在 `src/views/` 供参考，但没有挂到路由上，需要的话自己在 `src/router/index.js` 里注册。
+如果业务只考虑播放 FLV 或 HLS，可以参考下面这套开源方案，本仓库不再附带对应页面和库文件。
+
+| 场景 | 方案 | 做法 |
+|------|------|------|
+| FLV | [mpegts.js](https://github.com/xqq/mpegts.js) | 解封装后走 MSE，交给 `<video>`。硬解优先，失败时提示换浏览器或改用 H.264，不做软解兜底。许可 Apache-2.0。 |
+| HLS | [hls.js](https://github.com/video-dev/hls.js) | 解封装后走 MSE，交给 `<video>`。Safari 走原生 HLS。硬解优先，失败时同样明确提示，不做软解兜底。许可 Apache-2.0。 |
+| FLV / HLS，且要提高 H.265 能播的概率 | [h265web.js](https://github.com/numberwolf/h265web.js) | 先硬解（WebCodec / MSE），不行再 WASM 软解。覆盖面通常更好，代价是包体、CPU 和发热。许可 CYL_Free-1.0：可嵌入业务商用，禁止把播放器本身单独售卖；非 OSI 标准许可，落地前做法务复核。 |
+
+播放前建议先探测 MSE 是否支持 H.265，并把结果展示给使用者。mpegts.js 与 hls.js 许可干净，适合直接抄进自有产品。
 
 ## 许可
 
 - websdk：闭源，随本仓库提供参考集成，使用范围以平台授权为准
-- mpegts.js、hls.js（仅参考页使用）：Apache-2.0
-- h265web.js（仅参考页使用）：CYL_Free-1.0，原文在 `licenses/h265web.js/`。可嵌入业务，禁止把本项目单独当作播放器商品售卖
 
-本仓库页面源码未单独选择开源许可证。说明页源码 `src/views/AboutPage.vue` 有更完整的对比。
+本仓库页面源码未单独选择开源许可证。
