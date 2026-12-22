@@ -56,6 +56,7 @@ const isDownloading = ref(false)
 const curTs = ref(null)
 const playSpeed = ref(1)
 const capRows = ref([])
+const playError = ref('') // 失败原因，显示在播放器下方；空 = 无错误
 
 let webplayer = null
 let progressTimer = null
@@ -78,6 +79,32 @@ const currentUrl = computed({
   },
 })
 const canPlay = computed(() => !!currentUrl.value.trim())
+
+function formatErrorDetail(detail) {
+  if (detail == null || detail === '') {
+    return ''
+  }
+  if (typeof detail === 'string') {
+    return detail
+  }
+  if (typeof detail === 'object' && detail.message) {
+    return String(detail.message)
+  }
+  try {
+    return JSON.stringify(detail)
+  } catch {
+    return String(detail)
+  }
+}
+
+function setPlayError(prefix, detail) {
+  const text = formatErrorDetail(detail)
+  playError.value = text ? `${prefix}：${text}` : prefix
+}
+
+function clearPlayError() {
+  playError.value = ''
+}
 
 // ---------- 进度轮询（GetCurTimestamp 驱动时间轴） ----------
 
@@ -111,6 +138,7 @@ function wireEvents(instance) {
   instance.on('media_play_success', () => {
     hasPlayer.value = true
     isPaused.value = false
+    clearPlayError()
   })
   instance.on('media_play_stopped', () => {
     hasPlayer.value = false
@@ -121,10 +149,12 @@ function wireEvents(instance) {
   instance.on('live_failed', (msg) => {
     console.warn('live_failed:', msg)
     hasPlayer.value = false
+    setPlayError('直播失败', msg)
   })
   instance.on('vod_failed', (msg) => {
     console.warn('vod_failed:', msg)
     hasPlayer.value = false
+    setPlayError('回放失败', msg)
   })
   instance.on('vod_pausing', () => {
     isPaused.value = true
@@ -145,6 +175,7 @@ function wireEvents(instance) {
   instance.on('talk_failed', (msg) => {
     console.warn('talk_failed:', msg)
     isTalking.value = false
+    setPlayError('对讲失败', msg)
   })
   instance.on('talk_stopped', () => {
     isTalking.value = false
@@ -152,6 +183,7 @@ function wireEvents(instance) {
   instance.on('download_failed', (msg) => {
     console.warn('download_failed:', msg)
     isDownloading.value = false
+    setPlayError('下载失败', msg)
   })
   instance.on('download_over', () => {
     isDownloading.value = false
@@ -165,16 +197,24 @@ function wireEvents(instance) {
 
 async function onPlay() {
   if (!webplayer) {
+    setPlayError('播放失败', '播放器未初始化')
     return
   }
   if (!codecReady.value) {
+    setPlayError('播放失败', '解码器尚未加载完成')
     return
   }
   // 直播地址来自 StreamSourceBar（获取或手动输入）；回放地址来自顶栏输入框（点击录像写入，也可手动输入）
   const target = isVod.value ? vodUrl.value.trim() : await sourceBar.value.ensureUrl()
-  if (!target || !isAllowedStreamUrl(target)) {
+  if (!target) {
+    setPlayError('播放失败', '播放地址为空')
     return
   }
+  if (!isAllowedStreamUrl(target)) {
+    setPlayError('播放失败', '播放地址无效，仅支持 http / https / ws / wss')
+    return
+  }
+  clearPlayError()
   try {
     // 文档要求：每次播放前重设音量，避免页面残留值与默认值不一致（静音时按 0 生效）
     webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
@@ -188,6 +228,7 @@ async function onPlay() {
     }
   } catch (err) {
     console.warn('播放失败：', err)
+    setPlayError('播放失败', err)
   }
 }
 
@@ -251,15 +292,24 @@ async function onTimelineSeek(unixSeconds) {
     }
   }
   curTs.value = target // 先行更新进度，避免等下一次轮询才动
-  webplayer.SetStartTime(target).catch((err) => console.warn('SetStartTime:', err))
+  webplayer.SetStartTime(target).catch((err) => {
+    console.warn('SetStartTime:', err)
+    setPlayError('跳播失败', err)
+  })
 }
 
 async function onPlayRecord(rec) {
-  if (!webplayer || !codecReady.value) {
+  if (!webplayer) {
+    setPlayError('播放失败', '播放器未初始化')
+    return
+  }
+  if (!codecReady.value) {
+    setPlayError('播放失败', '解码器尚未加载完成')
     return
   }
   const url = await recordBar.value.getPlaybackUrl(rec)
   if (!url) {
+    setPlayError('播放失败', '未能获取回放地址')
     return
   }
   activeRecordKey.value = recordKey(rec)
@@ -286,16 +336,23 @@ function copyPlayUrl() {
       playUrlCopied.value = true
       setTimeout(() => (playUrlCopied.value = false), 1500)
     })
-    .catch((err) => console.warn('复制失败：', err))
+    .catch((err) => {
+      console.warn('复制失败：', err)
+      setPlayError('复制失败', err)
+    })
 }
 
 function onStop() {
   if (!webplayer) {
     return
   }
+  clearPlayError()
   // 文档：回放模式 Stop 不会关闭下载，这里主动补停；直播模式 Stop 会连带关闭对讲
   if (isDownloading.value) {
-    webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
+    webplayer.StopDownload().catch((err) => {
+      console.warn('StopDownload:', err)
+      setPlayError('停止下载失败', err)
+    })
   }
   if (isRecording.value) {
     webplayer.StopRecorde()
@@ -313,6 +370,7 @@ function onStop() {
 
 function onModeChange() {
   playUrlCopied.value = false
+  clearPlayError()
   // 直播/回放切换后当前播放上下文失效，先停止
   if (hasPlayer.value || isDownloading.value) {
     onStop()
@@ -332,12 +390,14 @@ function onTogglePause() {
     webplayer.Resume().catch((err) => {
       console.warn('Resume:', err)
       isPaused.value = true
+      setPlayError('恢复播放失败', err)
     })
   } else {
     isPaused.value = true
     webplayer.Pause().catch((err) => {
       console.warn('Pause:', err)
       isPaused.value = false
+      setPlayError('暂停失败', err)
     })
   }
 }
@@ -346,32 +406,51 @@ function onSpeedChange() {
   if (!webplayer) {
     return
   }
-  webplayer.SetSpeed(Number(playSpeed.value)).catch((err) => console.warn('SetSpeed:', err))
+  webplayer.SetSpeed(Number(playSpeed.value)).catch((err) => {
+    console.warn('SetSpeed:', err)
+    setPlayError('倍速设置失败', err)
+  })
 }
 
 async function onToggleDownload() {
   if (isDownloading.value) {
-    webplayer.StopDownload().catch((err) => console.warn('StopDownload:', err))
+    webplayer.StopDownload().catch((err) => {
+      console.warn('StopDownload:', err)
+      setPlayError('停止下载失败', err)
+    })
     return
   }
   // 下载地址由 openAPI get_download_standard_url_bytime 按当前录像的起止时间取得，失败原因显示在顶栏
   const target = await recordBar.value.getDownloadUrl(activeRecord.value)
-  if (!webplayer || !isAllowedStreamUrl(target)) {
+  if (!webplayer) {
+    setPlayError('下载失败', '播放器未初始化')
+    return
+  }
+  if (!target) {
+    setPlayError('下载失败', '未能获取下载地址')
+    return
+  }
+  if (!isAllowedStreamUrl(target)) {
+    setPlayError('下载失败', '下载地址无效，仅支持 http / https / ws / wss')
     return
   }
   try {
     await webplayer.StartDownload({ url: target })
     isDownloading.value = true
+    clearPlayError()
   } catch (err) {
     console.warn('下载启动失败：', err)
+    setPlayError('下载启动失败', err)
   }
 }
 
 async function onScreenshot() {
   try {
     await webplayer.ScreenShot({ type: 'download', format: 'png' })
+    clearPlayError()
   } catch (err) {
     console.warn('截图失败：', err)
+    setPlayError('截图失败', err)
   }
 }
 
@@ -384,8 +463,10 @@ async function onToggleRecord() {
   try {
     await webplayer.StartRecorde()
     isRecording.value = true
+    clearPlayError()
   } catch (err) {
     console.warn('录像启动失败：', err)
+    setPlayError('录像启动失败', err)
   }
 }
 
@@ -396,7 +477,16 @@ async function onTalkClick() {
   }
   // 对讲地址由 openAPI get_voice_url_standard 取得，失败原因显示在顶栏
   const target = await sourceBar.value.fetchTalkUrl()
-  if (!webplayer || !isAllowedStreamUrl(target)) {
+  if (!webplayer) {
+    setPlayError('对讲失败', '播放器未初始化')
+    return
+  }
+  if (!target) {
+    setPlayError('对讲失败', '未能获取对讲地址')
+    return
+  }
+  if (!isAllowedStreamUrl(target)) {
+    setPlayError('对讲失败', '对讲地址无效，仅支持 http / https / ws / wss')
     return
   }
   try {
@@ -404,8 +494,10 @@ async function onTalkClick() {
     webplayer.SetVolume(isMuted.value ? 0 : Number(volume.value))
     webplayer.SetMicVolume(0.8)
     await webplayer.StartTalk({ url: target })
+    clearPlayError()
   } catch (err) {
     console.warn('对讲启动失败：', err)
+    setPlayError('对讲启动失败', err)
   }
 }
 
@@ -439,6 +531,7 @@ onMounted(async () => {
     // 加载失败通常是部署问题，保留提示文本便于排查
     if (!leftPage) {
       console.warn(`websdk 加载失败：${err.message}。请确认 SDK 文件已部署到 public/websdk/。`)
+      setPlayError('websdk 加载失败', `${err.message}。请确认 SDK 文件已部署到 public/websdk/`)
     }
     return
   }
@@ -532,6 +625,10 @@ onUnmounted(() => {
     <template #stage>
       <!-- websdk 要求 container 必须是 div（不能是 video/canvas 标签） -->
       <div ref="containerEl" class="stage-host"></div>
+    </template>
+
+    <template #status>
+      <p v-if="playError" class="play-error" role="alert">{{ playError }}</p>
     </template>
 
     <template #overlay>
@@ -656,6 +753,17 @@ onUnmounted(() => {
 .source-url {
   flex: 1 1 260px;
   min-width: 180px;
+}
+
+.play-error {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-danger);
+  background: #fef2f2;
+  border-top: 1px solid var(--color-border);
+  word-break: break-all;
 }
 
 .record-panel {
